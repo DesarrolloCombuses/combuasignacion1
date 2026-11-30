@@ -1,7 +1,7 @@
 {
-  "version": "2.14.1",
-  "minVersion": "2.14.1",
-  "buildDate": "2026-11-27",
+  "version": "2.15.0",
+  "minVersion": "2.15.0",
+  "buildDate": "2026-11-30",
   "channel": "stable",
-  "notes": "Turnos del día: lo asignado ya no se pierde. Se guarda aunque el cursor siga en la casilla; si la misma cuenta está abierta en otro equipo, ya no se borra lo que el otro guardó; si algo quedó sin guardar en este equipo, al abrir el día se puede recuperar; y se ve si quedó guardado."
+  "notes": "Mi base · Por revisar: la base ahora elige Autorizo o No autorizo en cada novedad del biométrico, con plazo hasta las 12 m del día siguiente. Lo que no autorice o no revise a tiempo pasa a contabilidad, que lo corrige y da el OK; la base ve ese OK. Nueva página de contabilidad."
 }

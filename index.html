@@ -13,7 +13,7 @@
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-<link rel="stylesheet" href="css/styles.css?v=2.14.1">
+<link rel="stylesheet" href="css/styles.css?v=2.15.0">
 </head>
 <body>
 
@@ -353,7 +353,7 @@
                   <button type="button" class="nb-chip" data-r="todas">Todas</button>
                 </div>
               </div>
-              <div class="nb-ayuda nb-ayuda-sola">Cada novedad la revisa la base: toque <b>Revisar</b> y escriba qué se hizo. Queda guardado quién y cuándo.</div>
+              <div class="nb-ayuda nb-ayuda-sola">Cada novedad la revisa la base: toque <b>Revisar</b>, elija <b>Autorizo</b> o <b>No autorizo</b> y escriba qué se hizo. Tiene hasta las <b>12 m del día siguiente</b>; lo que no revise pasa a <b>contabilidad</b> como <b>sin autorizar</b>, y lo no autorizado lo corrige contabilidad. Queda guardado quién y cuándo.</div>
               <div id="nbRevisar"></div>
             </section>
 
@@ -842,6 +842,14 @@
     <h3 id="nbRevTitulo" class="modal-title">Revisar novedad</h3>
     <div id="nbRevSub" class="modal-sub"></div>
     <div id="nbRevQue" class="nb-rev-que"></div>
+    <div id="nbRevDecide" class="nb-rev-decide hidden" role="radiogroup" aria-labelledby="nbRevDecideTit">
+      <div id="nbRevDecideTit" class="nb-rev-label">¿La base autoriza esta novedad?</div>
+      <div class="nb-rev-opciones">
+        <label class="nb-rev-op si"><input type="radio" name="nbRevDec" value="autoriza"><span>✔ Autorizo</span></label>
+        <label class="nb-rev-op no"><input type="radio" name="nbRevDec" value="no_autoriza"><span>✖ No autorizo</span></label>
+      </div>
+      <div id="nbRevPlazo" class="nb-rev-plazo"></div>
+    </div>
     <label for="nbRevNota" class="nb-rev-label">¿Qué se hizo?</label>
     <textarea id="nbRevNota" rows="3" maxlength="500" placeholder="Ej: se habló con el conductor; le entregaron el bus temprano"></textarea>
     <div class="nb-rev-pie"><span id="nbRevError" class="nb-rev-error" role="alert"></span><span id="nbRevCuenta">0/500</span></div>
@@ -938,9 +946,9 @@
   </div>
 </div>
 
-<script src="js/functions.js?v=2.14.1"></script>
-<script src="js/main.js?v=2.14.1"></script>
-<script src="js/pwa.js?v=2.14.1"></script>
+<script src="js/functions.js?v=2.15.0"></script>
+<script src="js/main.js?v=2.15.0"></script>
+<script src="js/pwa.js?v=2.15.0"></script>
 </body>
 </html>
 

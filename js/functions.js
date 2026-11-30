@@ -11527,11 +11527,49 @@ function bindWindowEvents(){
     if (!r) return "";
     const cuando = r.en ? `${fechaCorta(r.en.slice(0, 10))} ${r.en.slice(11, 16)}` : "";
     const veces = Number(r.veces) || 1;
-    return `Revisada por ${r.por || ""}${cuando ? ` el ${cuando}` : ""}${veces > 1 ? ` (nota cambiada ${veces - 1} ${veces === 2 ? "vez" : "veces"})` : ""}`;
+    const que = r.decision === "autoriza" ? "Autorizada" : (r.decision === "no_autoriza" ? "No autorizada" : "Revisada");
+    return `${que} por ${r.por || ""}${cuando ? ` el ${cuando}` : ""}${veces > 1 ? ` (nota cambiada ${veces - 1} ${veces === 2 ? "vez" : "veces"})` : ""}`;
   }
 
+  // v2.15.0 (30-nov-2026): la base dice si AUTORIZA la novedad y tiene plazo hasta las 12 m del día siguiente;
+  // lo que no revise pasa a contabilidad como «sin autorizar». Contabilidad corrige y da el OK.
+  function horaPlazo(iso){
+    if (!iso) return "";
+    const f = String(iso).slice(0, 10);
+    const h = String(iso).slice(11, 16);
+    let dia = f;
+    try {
+      dia = new Date(`${f}T12:00:00Z`).toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+        .replace(/\./g, "");
+    } catch (_) { /* queda la fecha */ }
+    return `${dia}, ${h === "12:00" ? "12 m" : h}`;
+  }
+  function contabilidadTxt(c){
+    if (!c) return "";
+    const cuando = c.en ? ` el ${fechaCorta(c.en.slice(0, 10))} ${c.en.slice(11, 16)}` : "";
+    return `Contabilidad dio el OK${cuando}`;
+  }
+  // La línea de estado de una novedad (desde que rige la regla).
+  function estadoRevisar(it){
+    if (!it || !it.rige) return "";
+    const p = [];
+    const dec = it.revision ? it.revision.decision : null;
+    if (dec === "autoriza") p.push(`<span class="nb-badge ok">✔ Autorizada</span>`);
+    else if (dec === "no_autoriza") p.push(`<span class="nb-badge err">✖ No autorizada</span>`);
+    else if (it.cerrada) p.push(`<span class="nb-badge err">Pasó a contabilidad sin autorizar</span>`);
+    if (!it.cerrada) {
+      p.push(`<span class="nb-plazo">${it.revision ? "Puede cambiarla" : "Plazo"} hasta ${esc(horaPlazo(it.plazo))}</span>`);
+    } else if (it.contabilidad) {
+      p.push(`<span class="nb-conta">✔ ${esc(contabilidadTxt(it.contabilidad))}${it.contabilidad.nota ? `: ${esc(it.contabilidad.nota)}` : ""}</span>`);
+    } else if (it.estado === "no_autoriza" || it.estado === "sin_autorizar") {
+      p.push(`<span class="nb-plazo nb-plazo-conta">En contabilidad, por corregir</span>`);
+    }
+    return p.length ? `<span class="nb-rev-estado">${p.join("")}</span>` : "";
+  }
+
+  // Lo que la base todavía puede revisar (lo vencido ya está en contabilidad).
   function pendientes(d){
-    return ((d && d.por_revisar) || []).filter((r) => !r.revision);
+    return ((d && d.por_revisar) || []).filter((r) => !r.revision && !r.cerrada);
   }
 
   function pintarRevisar(d){
@@ -11551,7 +11589,10 @@ function bindWindowEvents(){
     }
     const lista = st.revFiltro === "todas" ? todas : pend;
     if (!lista.length) {
-      box.innerHTML = `<div class="nb-vacio nb-vacio-ok">Todas las novedades${d.es_hoy ? " de hoy" : " de ese día"} ya están revisadas.</div>`;
+      const vencidas = todas.filter((r) => r.cerrada && !r.revision).length;
+      box.innerHTML = vencidas
+        ? `<div class="nb-vacio">No queda nada por revisar${d.es_hoy ? " hoy" : " de ese día"}. ${vencidas === 1 ? "1 novedad pasó" : `${vencidas} novedades pasaron`} a contabilidad sin autorizar (véalas en «Todas»).</div>`
+        : `<div class="nb-vacio nb-vacio-ok">Todas las novedades${d.es_hoy ? " de hoy" : " de ese día"} ya están revisadas.</div>`;
       return;
     }
     const puede = !!d.puede_revisar;
@@ -11608,11 +11649,13 @@ function bindWindowEvents(){
   // Una novedad: su tipo, la hora, quién y qué pasó.
   function tarjetaRevisar(it, x, puede){
     const hecha = !!it.revision;
-    const accion = puede
-      ? `<button type="button" class="btn ${hecha ? "btn-ghost" : "btn-primary"} nb-btn-revisar" data-tipo="${esc(it.tipo)}" data-clave="${esc(it.clave)}">${hecha ? "Cambiar nota" : "Revisar"}</button>`
-      : (hecha ? "" : `<span class="nb-badge warn">Sin revisar</span>`);
+    const vencida = !!it.cerrada;
+    const accion = puede && !vencida
+      ? `<button type="button" class="btn ${hecha ? "btn-ghost" : "btn-primary"} nb-btn-revisar" data-tipo="${esc(it.tipo)}" data-clave="${esc(it.clave)}">${hecha ? (it.rige ? "Cambiar" : "Cambiar nota") : "Revisar"}</button>`
+      : (hecha || vencida ? "" : `<span class="nb-badge warn">Sin revisar</span>`);
     const abrir = x.ref ? ` data-id="${esc(x.ref)}" role="button" tabindex="0"` : "";
-    return `<div class="nb-rev nb-m-${x.cls}${hecha ? " nb-rev-hecha" : ""}"${abrir}>`
+    const no = hecha && it.revision.decision === "no_autoriza";
+    return `<div class="nb-rev nb-m-${x.cls}${hecha ? " nb-rev-hecha" : ""}${no ? " nb-rev-no" : ""}${vencida && !hecha && !it.contabilidad ? " nb-rev-vencida" : ""}"${abrir}>`
       + `<span class="nb-motivo-foto">${x.foto ? fotoHtml(x.foto) : `<span class="nb-foto sin nb-foto-vacia"></span>`}</span>`
       + `<span class="nb-motivo-cuerpo">`
       + `<span class="nb-motivo-top"><span class="nb-badge ${x.cls}">${esc(x.tipo)}</span>${x.hora ? `<strong>${esc(x.hora)}</strong>` : ""}`
@@ -11620,7 +11663,8 @@ function bindWindowEvents(){
       + `<span class="nb-mut">${esc(cedula(x.dni))}${x.bus ? ` · Bus <b>${esc(x.bus)}</b>` : ""}</span></span>`
       + (x.det ? `<span class="nb-motivo-det">${esc(x.det)}</span>` : "")
       + (x.txt ? `<span class="nb-motivo-txt">“${esc(x.txt)}”</span>` : "")
-      + (hecha ? `<span class="nb-rev-nota"><b>✔ ${esc(revisionTxt(it.revision))}:</b> ${esc(it.revision.nota)}</span>` : "")
+      + estadoRevisar(it)
+      + (hecha ? `<span class="nb-rev-nota${no ? " no" : ""}"><b>${no ? "✖" : "✔"} ${esc(revisionTxt(it.revision))}:</b> ${esc(it.revision.nota)}</span>` : "")
       + `</span><span class="nb-rev-accion">${accion}</span></div>`;
   }
 
@@ -11987,10 +12031,20 @@ function bindWindowEvents(){
   function abrirRevisar(tipo, clave){
     const d = st.datos;
     const it = d && (d.por_revisar || []).find((r) => r.tipo === tipo && r.clave === clave);
-    if (!it || !d.puede_revisar) return;
+    if (!it || !d.puede_revisar || it.cerrada) return;
     st.revItem = it;
     const x = describir(it);
-    el("nbRevTitulo").textContent = it.revision ? "Cambiar la nota de la revisión" : "Revisar novedad";
+    el("nbRevTitulo").textContent = it.revision ? (it.rige ? "Cambiar la revisión" : "Cambiar la nota de la revisión") : "Revisar novedad";
+    // v2.15.0: Autorizo / No autorizo (solo desde que rige la regla) y el plazo
+    el("nbRevDecide")?.classList.toggle("hidden", !it.rige);
+    document.querySelectorAll('input[name="nbRevDec"]').forEach((r) => {
+      r.checked = !!(it.revision && it.revision.decision === r.value);
+    });
+    if (el("nbRevPlazo")) {
+      el("nbRevPlazo").textContent = it.rige
+        ? `Tiene hasta ${horaPlazo(it.plazo)} para revisarla o cambiarla. Si no la revisa, pasa a contabilidad como «sin autorizar».`
+        : "";
+    }
     el("nbRevSub").textContent = [x.nombre, cedula(x.dni), x.bus ? `Bus ${x.bus}` : "", fechaLarga(d.fecha)].filter(Boolean).join(" · ");
     el("nbRevQue").innerHTML = `<span class="nb-badge ${x.cls}">${esc(x.tipo)}</span>${x.hora ? ` <strong>${esc(x.hora)}</strong>` : ""}`
       + (x.det ? `<div class="nb-motivo-det">${esc(x.det)}</div>` : "")
@@ -12014,6 +12068,11 @@ function bindWindowEvents(){
     const cli = cliente();
     if (!it || !d || !cli) return;
     const nota = String(el("nbRevNota").value || "").replace(/\s+/g, " ").trim();
+    const dec = (document.querySelector('input[name="nbRevDec"]:checked') || {}).value || null;
+    if (it.rige && !dec) {
+      el("nbRevError").textContent = "Elija Autorizo o No autorizo.";
+      return;
+    }
     if (nota.length < 5) {
       el("nbRevError").textContent = "Escriba qué se hizo (mínimo 5 letras).";
       el("nbRevNota").focus();
@@ -12023,16 +12082,23 @@ function bindWindowEvents(){
     btn.disabled = true;
     el("nbRevError").textContent = "";
     try {
-      const { data, error } = await cli.rpc(RPC_REVISAR, { p_fecha: d.fecha, p_tipo: it.tipo, p_clave: it.clave, p_nota: nota });
+      const args = { p_fecha: d.fecha, p_tipo: it.tipo, p_clave: it.clave, p_nota: nota };
+      if (it.rige) args.p_decision = dec;   // la decisión solo existe desde que rige la regla
+      const { data, error } = await cli.rpc(RPC_REVISAR, args);
       if (error) throw error;
       if (!data || !data.ok) throw new Error("No se guardó la revisión.");
       // La base de datos devuelve la revision guardada: se pinta sin esperar la proxima carga.
       (d.por_revisar || []).forEach((r) => {
         if (r.tipo === it.tipo && r.clave === it.clave) r.revision = data.revision;
       });
+      const plazo = it.plazo;
       cerrarRevisar();
       pintar();
-      if (typeof showToast === "function") showToast("Revisión guardada.", "ok");
+      if (typeof showToast === "function") {
+        showToast(it.rige && dec === "no_autoriza"
+          ? `Guardada: no autorizada. Pasa a contabilidad el ${horaPlazo(plazo)}.`
+          : (it.rige ? "Guardada: autorizada." : "Revisión guardada."), "ok");
+      }
     } catch (err) {
       const c = String(err?.code || "");
       el("nbRevError").textContent = (c === "42501" || c === "22023")
@@ -13688,6 +13754,7 @@ function bindWindowEvents(){
       el("nbRevCuenta").textContent = `${ev.target.value.length}/500`;
       el("nbRevError").textContent = "";
     });
+    el("nbRevDecide")?.addEventListener("change", () => { el("nbRevError").textContent = ""; });
     document.addEventListener("keydown", (ev) => {
       if (ev.key !== "Escape") return;
       if (cerrarFotoGrande()) return;                       // primero la foto grande; la ventana sigue abierta

@@ -18,6 +18,23 @@ Convencion de version:
 
 ---
 
+## [2.15.0] - 2026-11-30
+
+### Agregado
+- **Las novedades del biométrico van a contabilidad.**
+  - **La base autoriza o no.** En Mi base · Por revisar, al revisar una novedad la base elige **Autorizo** o **No autorizo** y escribe qué se hizo. Cada novedad muestra su plazo.
+  - **Plazo: hasta las 12 m del día siguiente** (al día en que apareció la novedad). Después la base ya no la puede cambiar. Lo que no revisó pasa a contabilidad como **sin autorizar** y se ve en rojo con «Pasó a contabilidad sin autorizar».
+  - **Contabilidad corrige y da el OK.** Lo no autorizado y lo no revisado a tiempo le llega a contabilidad en su página. Cuando lo corrige, da el OK (a una o a varias a la vez, con una nota opcional). La base ve en su novedad «Contabilidad dio el OK» con la fecha y la nota.
+  - Rige para las novedades desde el 1-dic-2026; las de antes quedan como estaban (solo con la nota).
+- **Página de contabilidad** (`contabilidad/`): solo para las cuentas de contabilidad; el administrador la ve, pero no da el OK.
+  - Muestra todas las bases y permite escoger de qué día a qué día (máximo 31 días), con atajos Ayer, Últimos 7 días y Este mes, filtro por base y búsqueda por nombre, cédula o bus.
+  - Listas: Por corregir, Con OK de contabilidad, Autorizadas por la base, La base aún está en su plazo y Todas. Trae un cuadro por base.
+  - Botón para descargar en Excel lo que esté en pantalla.
+- Base de datos: `supabase/migrations/20261130120000_contabilidad_novedades.sql`.
+  - Agrega la decisión de la base, el OK de contabilidad y las cuentas de contabilidad.
+  - Para deshacerlo: `quitar_contabilidad_novedades.sql`.
+- Actualización **obligatoria**: la versión anterior no sabe mandar la decisión.
+
 ## [2.14.1] - 2026-11-27
 
 ### Corregido
