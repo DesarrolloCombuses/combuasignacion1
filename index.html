@@ -13,7 +13,7 @@
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-<link rel="stylesheet" href="css/styles.css?v=2.16.0">
+<link rel="stylesheet" href="css/styles.css?v=2.16.1">
 </head>
 <body>
 
@@ -334,8 +334,9 @@
             <button type="button" class="nb-vista" data-vista="fila" role="tab" aria-selected="false">Enturnamiento <span class="nb-vivo">en vivo</span></button>
             <button type="button" class="nb-vista" data-vista="cambios" role="tab" aria-selected="false">Cambios <span class="nb-vista-n nb-vista-n-info" id="nbNumCambios"></span></button>
             <button type="button" class="nb-vista" data-vista="conductores" role="tab" aria-selected="false">Historial de conductores</button>
-            <!-- v2.16.0: quién llega tarde, quién trabaja sin marcar entrada y quién recoge el carro sin trabajar -->
-            <button type="button" class="nb-vista" data-vista="estadisticas" role="tab" aria-selected="false">Estadísticas</button>
+            <!-- v2.16.0: quién llega tarde, quién trabaja sin marcar entrada y quién recoge el carro sin trabajar.
+                 v2.16.1: solo para la Base 3 (se muestra cuando la base de datos lo dice: afiliados_base_con_lo_nuevo) -->
+            <button type="button" class="nb-vista hidden" id="nbVistaBtnEstad" data-vista="estadisticas" role="tab" aria-selected="false">Estadísticas</button>
             <span class="nb-vistas-sep" aria-hidden="true"></span>
             <button type="button" class="nb-vista" data-vista="despachos" role="tab" aria-selected="false">Despachos en vivo</button>
             <button type="button" class="nb-vista" data-vista="visor" role="tab" aria-selected="false">Visor Excel</button>
@@ -1093,9 +1094,9 @@
   </div>
 </div>
 
-<script src="js/functions.js?v=2.16.0"></script>
-<script src="js/main.js?v=2.16.0"></script>
-<script src="js/pwa.js?v=2.16.0"></script>
+<script src="js/functions.js?v=2.16.1"></script>
+<script src="js/main.js?v=2.16.1"></script>
+<script src="js/pwa.js?v=2.16.1"></script>
 </body>
 </html>
 

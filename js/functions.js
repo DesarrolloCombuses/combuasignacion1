@@ -10875,6 +10875,7 @@ function bindWindowEvents(){
   const RPC_HORAS = "afiliados_horas_base";        // v2.16.0: las horas que la base aprueba antes de Buk
   const RPC_APROBAR = "afiliados_aprobar_jornada";
   const RPC_ESTADISTICAS = "afiliados_estadisticas_base";   // v2.16.0: tarde, sin marcar entrada y mucho rato sin viajes
+  const RPC_LO_NUEVO = "afiliados_base_con_lo_nuevo";        // v2.16.1: Estadisticas (y lo de Aprobar horas) solo para la Base 3
   const FOTO_BUCKET = "asistencia-fotos";
   const FOTO_SEG = 600;            // vigencia de cada foto firmada
   const FOTO_DIAS = 15;            // el biometrico borra las fotos a los 15 dias
@@ -10929,6 +10930,8 @@ function bindWindowEvents(){
     conductores: null,    // historial de conductores
     horas: null,          // v2.16.0: Aprobar horas
     horasBase: "",        // base para la que ya se pregunto si aprueba horas
+    loNuevoBase: "",      // v2.16.1: base para la que ya se pregunto si tiene lo nuevo (Estadisticas: solo la Base 3)
+    loNuevo: false,
     horasBuscar: "",
     horasSel: new Set(),  // jornadas marcadas para aprobar juntas
     horasOcupado: false,  // aprobando o enviando a Buk
@@ -11149,6 +11152,10 @@ function bindWindowEvents(){
     st.horasCarroPar = new Map();
     st.horasCarroBase = "";
     el("nbVistaBtnHoras")?.classList.add("hidden");
+    st.loNuevoBase = "";
+    st.loNuevo = false;
+    el("nbVistaBtnEstad")?.classList.add("hidden");
+    if (st.vista === "estadisticas") st.vista = "novedades";
     ["nbHorasPendientes", "nbHorasDia"].forEach((id) => { const e = el(id); if (e) e.innerHTML = ""; });
     ["nbNumHoras", "nbCuentaHoras", "nbCuentaHorasDia"].forEach((id) => { const e = el(id); if (e) e.textContent = ""; });
     if (st.vista === "horas") st.vista = "novedades";
@@ -11242,6 +11249,8 @@ function bindWindowEvents(){
       setEstado("No hay conexión con la base de datos.", "err");
       return;
     }
+    if (st.loNuevoBase !== base) precargarLoNuevo(base);   // v2.16.1: ¿esta base tiene Estadisticas?
+    if (vista === "estadisticas" && !st.loNuevo) return;    // v2.16.1: solo la Base 3
     const pedido = ++st.pedido[vista];
     st.cargando[vista] = true;
     const btn = el("nbActualizar");
@@ -11389,6 +11398,7 @@ function bindWindowEvents(){
   function cambiarVista(v){
     if (EXTERNAS[v]) { mostrarExterna(v); return; }
     if (!QUE[v]) return;
+    if (v === "estadisticas" && !st.loNuevo) return;   // v2.16.1: Estadisticas solo para la Base 3
     ocultarExternas();
     st.vista = v;
     if (st.fecha && st.fecha > diaMaximo()) {   // de Cambios (un dia futuro) a Novedades o Viaje a viaje: hoy
@@ -14480,6 +14490,34 @@ function bindWindowEvents(){
     const n = el("nbNumHoras");
     if (n) n.textContent = ver && data.pendientes ? String(data.pendientes) : "";
     if (!ver && st.vista === "horas") cambiarVista("novedades");
+  }
+  // v2.16.1: Estadisticas solo para la Base 3 (pedido del 11-dic-2026: "ni base 4 ni ninguno de ellos debe de
+  // tener esto"). Lo dice la base de datos (afiliados_base_con_lo_nuevo: las bases de aprobacion_bases); si la base
+  // de datos todavia no tiene esa funcion, solo la BASE 3. La base de datos tambien se niega a darle a otra base
+  // las estadisticas, el carro y lo que dice la base.
+  async function precargarLoNuevo(base){
+    st.loNuevoBase = base;
+    const etiqueta = etiquetaBase(base);
+    let ver = false;
+    try {
+      const { data, error } = await cliente().rpc(RPC_LO_NUEVO, { p_base: etiqueta });
+      if (st.loNuevoBase !== base) return;   // ya se cambio de base
+      if (error) {
+        if (String(error.code || "") === "PGRST202") ver = /^BASE\s*3$/i.test(String(etiqueta || "").trim());
+        else if (!errorEsperado(error)) { st.loNuevoBase = ""; return; }   // falla de red: se vuelve a preguntar
+      } else {
+        ver = data === true;
+      }
+    } catch (_) {
+      if (st.loNuevoBase === base) st.loNuevoBase = "";
+      return;
+    }
+    actualizarBotonEstad(ver);
+  }
+  function actualizarBotonEstad(ver){
+    st.loNuevo = !!ver;
+    el("nbVistaBtnEstad")?.classList.toggle("hidden", !ver);
+    if (!ver && st.vista === "estadisticas") cambiarVista("novedades");
   }
   function precargarHoras(base){
     if (!base || st.horasBase === base) return;

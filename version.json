@@ -1,7 +1,7 @@
 {
-  "version": "2.16.0",
-  "minVersion": "2.16.0",
+  "version": "2.16.1",
+  "minVersion": "2.16.1",
   "buildDate": "2026-12-11",
   "channel": "stable",
-  "notes": "Mi base · Aprobar horas (Base 3): la base revisa, corrige con nota y aprueba las entradas y salidas de sus conductores antes de que lleguen a Buk (se prende aparte). Cada jornada muestra el carro (turno, relevo, viajes y GPS) y lo que dice la base; la salida no puede quedar antes de cuando el conductor de verdad terminó. Nuevo: Estadísticas de la base."
+  "notes": "Lo nuevo de Mi base (Estadísticas y Aprobar horas) es solo para la Base 3: las otras bases ya no ven la pestaña Estadísticas y la base de datos tampoco se la entrega."
 }

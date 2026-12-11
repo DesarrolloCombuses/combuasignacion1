@@ -18,6 +18,15 @@ Convencion de version:
 
 ---
 
+## [2.16.1] - 2026-12-11
+
+### Cambiado
+- **Lo nuevo de Mi base es solo para la Base 3.** La pestaña **Estadísticas** ya no sale en la Base 4 ni en las demás bases (antes salía en todas); **Aprobar horas** ya era solo de la Base 3. El administrador ve Estadísticas solo cuando abre la Base 3.
+  - Lo decide la base de datos: `afiliados_base_con_lo_nuevo` (las bases que están en `aprobacion_bases`, hoy solo la Base 3, esté prendida o apagada la aprobación). Si la base de datos todavía no tiene esa función, la pestaña sale solo en la BASE 3.
+  - La base de datos también se niega a darle a otra base las estadísticas, el carro y lo que dice la base («Esta parte es solo para la Base 3.»), aunque se pidan por fuera de la pantalla.
+  - Necesita `supabase/migrations/20261211120000_lo_nuevo_solo_base3.sql` (se quita con `quitar_lo_nuevo_solo_base3.sql`).
+- Actualización obligatoria: al recargar, las otras bases dejan de ver la pestaña.
+
 ## [2.16.0] - 2026-12-11
 
 ### Agregado
