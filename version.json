@@ -1,7 +1,7 @@
 {
-  "version": "2.16.1",
+  "version": "2.16.2",
   "minVersion": "2.16.1",
   "buildDate": "2026-12-11",
   "channel": "stable",
-  "notes": "Lo nuevo de Mi base (Estadísticas y Aprobar horas) es solo para la Base 3: las otras bases ya no ven la pestaña Estadísticas y la base de datos tampoco se la entrega."
+  "notes": "Aprobar horas: lo aprobado entre las 7 pm y la medianoche ya sale con su fecha correcta en «Aprobada el …» (antes salía con el día siguiente)."
 }

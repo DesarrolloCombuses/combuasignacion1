@@ -11019,6 +11019,17 @@ function bindWindowEvents(){
     if (isNaN(ms)) return "";
     return new Date(ms).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Bogota" });
   }
+  // El dia ("YYYY-MM-DD") de una hora de la base de datos, en hora de Colombia. No sirve cortar el texto:
+  // la base de datos lo manda en hora UTC y de 7 pm a medianoche ese texto ya dice el dia siguiente.
+  function diaDe(isoTs){
+    const ms = tsMs(isoTs);
+    if (isNaN(ms)) return "";
+    try {
+      return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+    } catch (_) {
+      return new Date(ms - 5 * 3600 * 1000).toISOString().slice(0, 10);
+    }
+  }
   function minutosDesde(isoTs){
     const t = tsMs(isoTs);
     return isNaN(t) ? null : Math.max(0, Math.round((Date.now() - t) / 60000));
@@ -14609,7 +14620,7 @@ function bindWindowEvents(){
   function notaAprobacion(j){
     const m = [j.entrada, j.salida].find((x) => x && x.estado === "aprobada" && x.aprobada_por);
     if (!m) return "";
-    const cuando = m.aprobada_at ? `${fechaCorta(String(m.aprobada_at).slice(0, 10))} ${horaDe(m.aprobada_at)}` : "";
+    const cuando = m.aprobada_at && diaDe(m.aprobada_at) ? `${fechaCorta(diaDe(m.aprobada_at))} ${horaDe(m.aprobada_at)}` : "";
     return `<span class="nb-rev-nota"><b>✔ Aprobada${cuando ? ` el ${esc(cuando)}` : ""}</b>${m.nota ? `: ${esc(m.nota)}` : ""}</span>`;
   }
   function tarjetaHoras(j, puede){

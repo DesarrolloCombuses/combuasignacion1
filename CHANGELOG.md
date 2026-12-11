@@ -18,6 +18,12 @@ Convencion de version:
 
 ---
 
+## [2.16.2] - 2026-12-11
+
+### Corregido
+- **Aprobar horas: la fecha de "Aprobada el …".** Lo que se aprobaba entre las 7 pm y la medianoche salía con el día siguiente (por ejemplo, aprobada el 11 de dic a las 10:05 pm salía "Aprobada el 12 de dic 22:05"): el día se tomaba del texto en hora UTC y la hora sí en hora de Colombia. Ahora el día y la hora salen los dos en hora de Colombia (`diaDe`). Solo era la pantalla: lo que se envía a Buk no cambia.
+- Actualización normal (sin SQL).
+
 ## [2.16.1] - 2026-12-11
 
 ### Cambiado
