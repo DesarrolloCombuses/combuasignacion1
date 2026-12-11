@@ -10872,6 +10872,9 @@ function bindWindowEvents(){
   const RPC_CAMBIOS = "combuasigna_cambios_dia";
   const RPC_HISTORIAL = "afiliados_historial_conductores";   // v2.12.0: historial de conductores de la base (con el ERP)
   const RPC_RELEVOS = "afiliados_relevos_base";   // v2.12.0: a qué hora se entregó el carro (GPS + marcas)
+  const RPC_HORAS = "afiliados_horas_base";        // v2.16.0: las horas que la base aprueba antes de Buk
+  const RPC_APROBAR = "afiliados_aprobar_jornada";
+  const RPC_ESTADISTICAS = "afiliados_estadisticas_base";   // v2.16.0: tarde, sin marcar entrada y mucho rato sin viajes
   const FOTO_BUCKET = "asistencia-fotos";
   const FOTO_SEG = 600;            // vigencia de cada foto firmada
   const FOTO_DIAS = 15;            // el biometrico borra las fotos a los 15 dias
@@ -10880,7 +10883,7 @@ function bindWindowEvents(){
   const FILA_VIEJA_MS = 3 * 60 * 1000;
   // Cada cuanto se actualiza sola cada parte (solo con la pestana abierta y la pantalla a la vista).
   const CADA_MS = { novedades: 60 * 1000, viajes: 2 * 60 * 1000, fila: 30 * 1000, cambios: 60 * 1000, relevos: 2 * 60 * 1000,
-    conductores: 10 * 60 * 1000 };
+    conductores: 10 * 60 * 1000, horas: 60 * 1000, estadisticas: 30 * 60 * 1000 };
   // Los cambios se pueden ver hasta 7 dias adelante: las bases arman la programacion de manana.
   const DIAS_ADELANTE_CAMBIOS = 7;
   const PUNTOS_FILA = ["Aeropuerto", "Almacentro", "Nutibara", "Terminal Norte"];
@@ -10924,15 +10927,35 @@ function bindWindowEvents(){
     cambios: null,
     relevos: null,
     conductores: null,    // historial de conductores
+    horas: null,          // v2.16.0: Aprobar horas
+    horasBase: "",        // base para la que ya se pregunto si aprueba horas
+    horasBuscar: "",
+    horasSel: new Set(),  // jornadas marcadas para aprobar juntas
+    horasOcupado: false,  // aprobando o enviando a Buk
+    horasItem: null,      // la jornada abierta en Corregir
+    horasCarro: {},       // v2.16.0: el carro de cada jornada (afiliados_horas_carro), por clave
+    horasCarroPar: new Map(),   // clave -> { par: "entrada/salida", en: ms } (cuándo se pidió)
+    horasCarroBase: "",
+    horasCarroNo: false,  // la base de datos no la tiene: no se muestra
+    horasCarroCargando: false,
+    horasLoBase: {},      // v2.16.0: lo que dice la base de cada jornada (Turnos del día, Estados del personal, Novedades revisadas)
+    horasLoBaseNo: false, // la base de datos no la tiene: no se muestra
+    horasCarroAbiertos: new Set(),   // "Paso a paso" abiertos (para no cerrarlos al actualizar)
+    estadisticas: null,   // v2.16.0: Estadísticas
+    estDias: 30,          // periodo: los últimos N días (hasta ayer)
+    estFiltro: "",        // "", tarde, sin_marca, sin_viajes, sin_gps
+    estBuscar: "",
+    estDia: -1,           // el día que se está mirando en "Día por día"
+    estAbiertos: new Set(), // conductores abiertos (para no cerrarlos al actualizar)
     conductoresFiltro: "",
     conductoresBuscar: "",
     relevosFiltro: "",
     relevosBuscar: "",
     cambiosFiltro: "",
     cambiosBuscar: "",
-    cargando: { novedades: false, viajes: false, fila: false, cambios: false, relevos: false, conductores: false },
-    pedido: { novedades: 0, viajes: 0, fila: 0, cambios: 0, relevos: 0, conductores: 0 },
-    cargadoEn: { novedades: 0, viajes: 0, fila: 0, cambios: 0, relevos: 0, conductores: 0 },
+    cargando: { novedades: false, viajes: false, fila: false, cambios: false, relevos: false, conductores: false, horas: false, estadisticas: false },
+    pedido: { novedades: 0, viajes: 0, fila: 0, cambios: 0, relevos: 0, conductores: 0, horas: 0, estadisticas: 0 },
+    cargadoEn: { novedades: 0, viajes: 0, fila: 0, cambios: 0, relevos: 0, conductores: 0, horas: 0, estadisticas: 0 },
     filtro: "",
     buscar: "",
     revFiltro: "pendientes",
@@ -11113,27 +11136,41 @@ function bindWindowEvents(){
   }
 
   function olvidar(){
-    ["novedades", "viajes", "fila", "cambios", "relevos", "conductores"].forEach((k) => {
+    ["novedades", "viajes", "fila", "cambios", "relevos", "conductores", "horas", "estadisticas"].forEach((k) => {
       st.pedido[k]++;
       st.cargando[k] = false;
       st.cargadoEn[k] = 0;
     });
+    st.horas = null;
+    st.horasBase = "";
+    st.horasSel.clear();
+    st.horasCarro = {};
+    st.horasLoBase = {};
+    st.horasCarroPar = new Map();
+    st.horasCarroBase = "";
+    el("nbVistaBtnHoras")?.classList.add("hidden");
+    ["nbHorasPendientes", "nbHorasDia"].forEach((id) => { const e = el(id); if (e) e.innerHTML = ""; });
+    ["nbNumHoras", "nbCuentaHoras", "nbCuentaHorasDia"].forEach((id) => { const e = el(id); if (e) e.textContent = ""; });
+    if (st.vista === "horas") st.vista = "novedades";
     st.datos = null;
     st.viajes = null;
     st.fila = null;
     st.cambios = null;
     st.relevos = null;
     st.conductores = null;
+    st.estadisticas = null;
+    st.estDia = -1;
+    st.estAbiertos.clear();
     st.urls.clear();
     ["nbResumen", "nbPersonal", "nbRevisar", "nbEntradas", "nbMotivos", "nbFaltan", "nbSalidas",
       "nbViajesResumen", "nbViajes", "nbFilaAviso", "nbMisBuses", "nbFila", "nbCambiosResumen", "nbCambios", "nbRelevosResumen", "nbRelevos",
-      "nbConductoresResumen", "nbConductores"].forEach((id) => {
+      "nbConductoresResumen", "nbConductores", "nbEstResumen", "nbEstDias", "nbEst"].forEach((id) => {
       const e = el(id);
       if (e) e.innerHTML = "";
     });
     ["nbCuentaRevisar", "nbCuentaEntradas", "nbCuentaMotivos", "nbCuentaFaltan", "nbCuentaSalidas",
       "nbCuentaViajes", "nbCuentaMisBuses", "nbNumRevisar", "nbCuentaCambios", "nbNumCambios", "nbCuentaRelevos", "nbNumRelevos",
-      "nbCuentaConductores"].forEach((id) => {
+      "nbCuentaConductores", "nbCuentaEst"].forEach((id) => {
       const e = el(id);
       if (e) e.textContent = "";
     });
@@ -11155,6 +11192,8 @@ function bindWindowEvents(){
       s.textContent = EXTERNAS[st.vista] ? EXTERNAS[st.vista].nombre : st.vista === "fila"
         ? "Enturnamiento en vivo"
         : st.vista === "conductores" ? "Historial de conductores"
+        : st.vista === "estadisticas" ? `Estadísticas${st.estadisticas ? ` · del ${fechaConAnio(st.estadisticas.desde)} al ${fechaConAnio(st.estadisticas.hasta)}` : ""}`
+        : st.vista === "horas" ? `Aprobar horas${st.fecha ? ` · ${fechaLarga(st.fecha)}${st.fecha === h ? " · hoy" : ""}` : ""}`
         : (st.fecha ? `${fechaLarga(st.fecha)}${st.fecha === h ? " · hoy" : ""}` : "");
     }
     const maxDia = diaMaximo();
@@ -11168,7 +11207,7 @@ function bindWindowEvents(){
     const ant = el("nbAnterior");
     if (ant) ant.disabled = !st.fecha || st.fecha <= masDias(h, -DIAS_ATRAS);
     // La fila es en vivo y el historial es de todos los dias: no tienen dia para escoger.
-    el("nbDia")?.classList.toggle("nb-dia-vivo", st.vista === "fila" || st.vista === "conductores");
+    el("nbDia")?.classList.toggle("nb-dia-vivo", st.vista === "fila" || st.vista === "conductores" || st.vista === "estadisticas");
     // v2.13.0: el Excel de los ingresos, salidas y relevos sale desde Novedades y Relevos
     el("nbExcel")?.classList.toggle("hidden", !(st.vista === "novedades" || st.vista === "relevos"));
   }
@@ -11180,7 +11219,9 @@ function bindWindowEvents(){
     fila: { rpc: RPC_FILA, txt: "la fila", conFecha: false },
     cambios: { rpc: RPC_CAMBIOS, txt: "los cambios", conFecha: true },
     relevos: { rpc: RPC_RELEVOS, txt: "los relevos", conFecha: true },
-    conductores: { rpc: RPC_HISTORIAL, txt: "el historial de conductores", conFecha: false }
+    conductores: { rpc: RPC_HISTORIAL, txt: "el historial de conductores", conFecha: false },
+    horas: { rpc: RPC_HORAS, txt: "las horas por aprobar", conFecha: true },
+    estadisticas: { rpc: RPC_ESTADISTICAS, txt: "las estadísticas", conFecha: false }   // v2.16.0: periodo propio
   };
 
   async function cargar(opc = {}){
@@ -11208,7 +11249,12 @@ function bindWindowEvents(){
     if (!opc.silencioso && vista === st.vista) setEstado(`Cargando ${q.txt}…`, "cargando");
     try {
       const args = q.conFecha ? { p_fecha: st.fecha, p_base: etiquetaBase(base) } : { p_base: etiquetaBase(base) };
+      if (vista === "horas" && args.p_fecha > hoy()) args.p_fecha = hoy();   // v2.16.0: Cambios puede estar en un dia futuro
       if (vista === "conductores") args.p_hoja = hojaDeLaBase(base);
+      if (vista === "estadisticas") {   // v2.16.0: los últimos N días completos (hasta ayer)
+        args.p_desde = masDias(hoy(), -st.estDias);
+        args.p_hasta = masDias(hoy(), -1);
+      }
       const { data, error } = await cli.rpc(q.rpc, args);
       if (pedido !== st.pedido[vista]) return;   // ya se pidio otro dia u otra base
       if (error) throw error;
@@ -11218,12 +11264,17 @@ function bindWindowEvents(){
       else if (vista === "cambios") st.cambios = data;
       else if (vista === "relevos") st.relevos = data;
       else if (vista === "conductores") st.conductores = data;
+      else if (vista === "horas") st.horas = data;
+      else if (vista === "estadisticas") st.estadisticas = data;
       else st.fila = data;
       st.cargadoEn[vista] = Date.now();
+      // v2.16.0: el boton "Aprobar horas" solo para las bases que aprueban (lo dice la base de datos)
+      if (vista === "horas") actualizarBotonHoras(data);
+      else if (st.horasBase !== base) precargarHoras(base);
       if (vista === st.vista) {
         pintarVista(vista);
         const h = new Date().toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit" });
-        const vivo = vista === "fila" || data.es_hoy;
+        const vivo = vista === "fila" || vista === "horas" || data.es_hoy;
         const cada = vista === "fila" ? "30 segundos" : (vista === "viajes" || vista === "relevos") ? "2 minutos" : "minuto";
         if (vista === "cambios") setEstado(`Actualizado a las ${h}${data.es_hoy ? " · se actualiza solo cada minuto" : ""}`, "ok");
         if (vista !== "cambios") setEstado(`Actualizado a las ${h}${vivo ? ` · se actualiza solo cada ${cada}` : ""}`, "ok");
@@ -11231,6 +11282,10 @@ function bindWindowEvents(){
       if (vista === "novedades") firmarFotos().catch((e) => console.warn("[mi-base] fotos:", e));
     } catch (err) {
       if (pedido !== st.pedido[vista]) return;
+      if (vista === "horas") {
+        if (errorEsperado(err)) actualizarBotonHoras(null);   // sin la funcion o sin permiso: no hay boton
+        else st.horasBase = "";                               // falla de red: se vuelve a preguntar
+      }
       if (vista === st.vista) setEstado(mensajeError(err, q.txt), "err");
       if (!opc.silencioso && !errorEsperado(err) && typeof reportError === "function" && navigator.onLine) {
         reportError(`No se pudo cargar ${q.txt} de la base`, err, {
@@ -11251,6 +11306,8 @@ function bindWindowEvents(){
     else if (vista === "cambios") pintarCambios();
     else if (vista === "relevos") pintarRelevos();
     else if (vista === "conductores") pintarConductores();
+    else if (vista === "horas") pintarAprobarHoras();
+    else if (vista === "estadisticas") pintarEstadisticas();
     else pintarFila();
   }
 
@@ -11298,7 +11355,7 @@ function bindWindowEvents(){
       b.classList.toggle("activa", on);
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
-    ["nbVistaNovedades", "nbVistaViajes", "nbVistaFila", "nbVistaCambios", "nbVistaRelevos", "nbVistaConductores"].forEach((id) => el(id)?.classList.add("hidden"));
+    ["nbVistaNovedades", "nbVistaViajes", "nbVistaFila", "nbVistaCambios", "nbVistaRelevos", "nbVistaConductores", "nbVistaHoras"].forEach((id) => el(id)?.classList.add("hidden"));
     Object.keys(EXTERNAS).forEach((k) => {
       const on = k === v;
       el(EXTERNAS[k].caja)?.classList.toggle("hidden", !on);
@@ -11351,6 +11408,8 @@ function bindWindowEvents(){
     el("nbVistaCambios")?.classList.toggle("hidden", v !== "cambios");
     el("nbVistaRelevos")?.classList.toggle("hidden", v !== "relevos");
     el("nbVistaConductores")?.classList.toggle("hidden", v !== "conductores");
+    el("nbVistaHoras")?.classList.toggle("hidden", v !== "horas");
+    el("nbVistaEstadisticas")?.classList.toggle("hidden", v !== "estadisticas");
     pintarCabeza(baseActiva());
     const d = datosDe(v);
     const mismoDia = !QUE[v].conFecha || (d && d.fecha === st.fecha);
@@ -11405,7 +11464,7 @@ function bindWindowEvents(){
     return `<span class="${cls}${sin}"><img data-foto="${esc(path)}"${src} alt="Foto de la marca" loading="lazy" /></span>`;
   }
   function pintarFotos(){
-    document.querySelectorAll("#tab-novedades-base img[data-foto], #nbModal img[data-foto]").forEach((img) => {
+    document.querySelectorAll("#tab-novedades-base img[data-foto], #nbModal img[data-foto], #nbHorasModal img[data-foto]").forEach((img) => {
       const f = st.urls.get(img.dataset.foto);
       if (!f) return;
       if (f.url) {
@@ -12571,7 +12630,8 @@ function bindWindowEvents(){
   // con el que recibe ya marcado. La salida que marca el que entrega llega después (el carro ya se fue): no sirve.
   function datosDe(v){
     return v === "novedades" ? st.datos : v === "viajes" ? st.viajes : v === "cambios" ? st.cambios
-      : v === "relevos" ? st.relevos : v === "conductores" ? st.conductores : st.fila;
+      : v === "relevos" ? st.relevos : v === "conductores" ? st.conductores : v === "horas" ? st.horas
+      : v === "estadisticas" ? st.estadisticas : st.fila;
   }
   const CAUSA_RELEVO = {
     antes: { txt: "Se relevaron antes de la hora", cls: "info", grupo: "antes" },
@@ -13601,7 +13661,1713 @@ function bindWindowEvents(){
     st.viajes = null;
     st.cambios = null;
     st.relevos = null;
+    if (st.vista === "horas" && st.horas) pintarAprobarHoras();
     cargar();
+  }
+
+  /* =====================================================================
+     H. ESTADÍSTICAS (v2.16.0, 10-dic-2026)
+     Pedido: "estadisticas de quien llegue tarde, quien ingresa directo y recoge el carro sin trabajar".
+     Lo calcula la base de datos (afiliados_estadisticas_base) para los últimos N días hasta ayer:
+       - llegó tarde: marcó la entrada más de 15 min después de su hora (aparte, de 1 a 15 min);
+       - trabajó sin marcar entrada: su bus hizo viajes en su turno y él no marcó (ni otro con ese bus);
+       - mucho rato sin viajes: más de 1 h con el bus por fuera de los puntos (el rato en la fila no
+         cuenta), o el bus no hizo ningún viaje en su turno. Sin GPS de ese rato sale aparte.
+     Aquí solo se pinta: resumen, día por día (una fila de barras por cada cosa, la misma escala) y la
+     lista por conductor; al abrir un conductor salen sus casos, del más nuevo al más viejo.
+     ===================================================================== */
+  const EST_TIPOS = {
+    tarde: { txt: "Llegó tarde", cls: "err" },
+    poco: { txt: "Llegó de 1 a 15 min tarde", cls: "warn" },
+    sin_marca: { txt: "Trabajó sin marcar entrada", cls: "err" },
+    espera: { txt: "Mucho rato sin viajes", cls: "err" },
+    sin_viajes: { txt: "Su bus no hizo viajes", cls: "err" },
+    sin_gps: { txt: "Sin GPS para saber", cls: "info" }
+  };
+  const EST_FILAS = [
+    { k: "tarde", txt: "Llegó tarde", val: (x) => Number(x.tarde) || 0 },
+    { k: "sin_marca", txt: "Trabajó sin marcar entrada", val: (x) => Number(x.sin_marca) || 0 },
+    { k: "sin_viajes", txt: "Mucho rato sin viajes", val: (x) => estSinViajes(x), gps: true }
+  ];
+  function estSinViajes(x){
+    return (Number(x.espera) || 0) + (Number(x.sin_viajes) || 0);
+  }
+  function estFaltas(c){
+    return (Number(c.tarde) || 0) + (Number(c.sin_marca) || 0) + estSinViajes(c);
+  }
+  // "mié 9 dic"
+  function diaSemana(iso){
+    try {
+      return new Date(`${iso}T12:00:00Z`).toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+        .replace(/\./g, "").replace(/,/g, "").replace(/ de /g, " ");
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  function pintarEstadisticas(){
+    const d = st.estadisticas;
+    if (!d) return;
+    pintarCabeza(d.base);
+    el("nbEstPeriodo")?.querySelectorAll(".nb-chip").forEach((b) => b.classList.toggle("activo", Number(b.dataset.dias) === st.estDias));
+    el("nbEstChips")?.querySelectorAll(".nb-chip").forEach((b) => b.classList.toggle("activo", (b.dataset.e || "") === st.estFiltro));
+    pintarEstResumen(d);
+    pintarEstDias(d);
+    pintarEstConductores(d);
+  }
+
+  function estTile(num, titulo, sub, cls, filtro){
+    const on = !!filtro && st.estFiltro === filtro;
+    return `<button type="button" class="nb-tile${cls ? ` nb-tile-${cls}` : ""}${on ? " nb-tile-on" : ""}" data-est-f="${esc(filtro)}"`
+      + ` aria-pressed="${on ? "true" : "false"}" title="Ver solo estos conductores">`
+      + `<span class="nb-tile-num">${esc(num)}</span>`
+      + `<span class="nb-tile-tit">${esc(titulo)}</span>`
+      + (sub ? `<span class="nb-tile-sub">${esc(sub)}</span>` : "")
+      + `</button>`;
+  }
+
+  function pintarEstResumen(d){
+    const r = d.resumen || {};
+    const turnos = Number(r.turnos) || 0;
+    const conEnt = Number(r.con_entrada) || 0;
+    const sv = estSinViajes(r);
+    const t = [
+      estTile(numero(r.tarde), "Llegó tarde", `más de 15 min${r.poco ? ` · y ${numero(r.poco)} de 1 a 15 min` : ""}`,
+        r.tarde ? "err" : "ok", "tarde"),
+      estTile(numero(r.sin_marca), "Trabajó sin marcar entrada", "su bus hizo viajes y no marcó", r.sin_marca ? "err" : "ok", "sin_marca"),
+      estTile(numero(sv), "Mucho rato sin viajes", sv
+        ? `${numero(r.espera)} más de 1 h por fuera de los puntos · ${numero(r.sin_viajes)} sin ningún viaje`
+        : "más de 1 h por fuera de los puntos", sv ? "err" : "ok", "sin_viajes"),
+      estTile(numero(r.sin_gps), "Sin GPS para saber", "más de 1 h sin viajes; no se sabe si hacía fila", r.sin_gps ? "info" : "", "sin_gps")
+    ];
+    const notas = [`${numero(turnos)} turnos programados de ${plural(Number(r.conductores) || 0, "conductor", "conductores")};`
+      + ` marcaron la entrada en ${numero(conEnt)}${turnos ? ` (${Math.round(conEnt * 100 / turnos)} %)` : ""}.`];
+    if (Number(r.fila)) notas.push(`No cuentan ${plural(Number(r.fila), "vez", "veces")} que el bus esperó más de 1 h en la fila de un punto: eso es trabajo.`);
+    if (Number(r.sin_datos)) {
+      const cz = d.cruzados && Array.isArray(d.cruzados.buses) && d.cruzados.buses.length ? d.cruzados : null;
+      const lista = cz ? cz.buses.slice(0, -1).join(", ") + (cz.buses.length > 1 ? " y " : "") + cz.buses[cz.buses.length - 1] : "";
+      notas.push(`En ${plural(Number(r.sin_datos), "turno", "turnos")} no se pudo medir lo de los viajes: el bus no tenía viajes`
+        + ` registrados cerca de esa hora (taller, GPS dañado)`
+        + (cz ? ` o era uno de los buses ${lista} antes del ${fechaCorta(cz.hasta)}, cuando el sistema les tenía los viajes cruzados` : "")
+        + ". Ahí solo cuenta si llegó tarde.");
+    }
+    el("nbEstResumen").innerHTML = `<div class="nb-rgrupo nb-est-grupo"><div class="nb-rgrupo-tit">Del ${esc(fechaConAnio(d.desde))}`
+      + ` al ${esc(fechaConAnio(d.hasta))}</div><div class="nb-rgrupo-tiles">${t.join("")}</div>`
+      + `<div class="nb-est-notas">${notas.map((x) => `<div class="nb-est-nota">${esc(x)}</div>`).join("")}</div></div>`;
+  }
+
+  function estLecturaTxt(dias, i){
+    const x = dias[i];
+    if (!x) return `<span class="nb-mut">Pase el mouse o toque un día para ver sus números.</span>`;
+    if (!Number(x.turnos)) return `<b>${esc(diaSemana(x.fecha))}</b>: sin turnos programados.`;
+    const p = [`${plural(Number(x.turnos), "turno", "turnos")}`,
+      `<b>${numero(x.tarde)}</b> ${Number(x.tarde) === 1 ? "llegó" : "llegaron"} tarde${Number(x.poco) ? ` (y ${numero(x.poco)} de 1 a 15 min)` : ""}`,
+      `<b>${numero(x.sin_marca)}</b> sin marcar entrada`,
+      `<b>${numero(estSinViajes(x))}</b> con mucho rato sin viajes`];
+    if (Number(x.sin_gps)) p.push(`${numero(x.sin_gps)} sin GPS para saber`);
+    return `<b>${esc(diaSemana(x.fecha))}</b>: ${p.join(" · ")}`;
+  }
+
+  function pintarEstDias(d){
+    const box = el("nbEstDias");
+    const dias = Array.isArray(d.dias) ? d.dias : [];
+    if (!dias.length) {
+      box.innerHTML = `<div class="nb-vacio">No hay días en este periodo.</div>`;
+      return;
+    }
+    if (st.estDia >= dias.length) st.estDia = -1;
+    // Las tres filas con la misma escala, para poder compararlas.
+    const max = Math.max(1, ...dias.flatMap((x) => EST_FILAS.map((f) => f.val(x))));
+    const gpsDesde = d.gps_desde || "";
+    const filas = EST_FILAS.map((f) => {
+      const total = dias.reduce((s, x) => s + f.val(x), 0);
+      const celdas = dias.map((x, i) => {
+        const v = f.val(x);
+        const sinGps = f.gps && gpsDesde && x.fecha < gpsDesde;
+        const alto = v ? Math.max(8, Math.round(v * 100 / max)) : 0;
+        return `<span class="nb-est-c${sinGps ? " nb-est-singps" : ""}${i === st.estDia ? " on" : ""}" data-i="${i}"`
+          + ` title="${esc(`${diaSemana(x.fecha)}: ${v}`)}">`
+          + (v ? `<span class="nb-est-b" style="height:${alto}%"></span>` : "")
+          + `</span>`;
+      }).join("");
+      return `<div class="nb-est-fila"><div class="nb-est-et"><b>${esc(f.txt)}</b><span>${esc(plural(total, "vez", "veces"))} en el periodo</span></div>`
+        + `<div class="nb-est-barras" style="--n:${dias.length}">${celdas}</div></div>`;
+    }).join("");
+    const eje = `<div class="nb-est-fila nb-est-fila-eje"><div></div><div class="nb-est-eje">`
+      + `<span>${esc(fechaCorta(dias[0].fecha))}</span><span>máximo ${max} en un día</span>`
+      + `<span>${esc(fechaCorta(dias[dias.length - 1].fecha))}</span></div></div>`;
+    const nota = gpsDesde && d.desde < gpsDesde
+      ? `<div class="nb-est-nota"><span class="nb-est-muestra" aria-hidden="true"></span> Antes del ${esc(fechaCorta(gpsDesde))} no hay GPS`
+        + ` de dónde estuvo el bus: esos ratos salen en "Sin GPS para saber".</div>`
+      : "";
+    box.innerHTML = `<div class="nb-est-graf" tabindex="0" role="group" aria-label="Día por día: use las flechas para pasar de un día a otro">`
+      + `${filas}${eje}</div><div class="nb-est-lectura" id="nbEstLectura" aria-live="polite">${estLecturaTxt(dias, st.estDia)}</div>${nota}`;
+  }
+
+  function verDiaEst(i){
+    const d = st.estadisticas;
+    const dias = d && Array.isArray(d.dias) ? d.dias : [];
+    if (!dias.length) return;
+    const n = Math.max(0, Math.min(dias.length - 1, i));
+    if (n === st.estDia) return;
+    st.estDia = n;
+    el("nbEstDias")?.querySelectorAll(".nb-est-c").forEach((c) => c.classList.toggle("on", Number(c.dataset.i) === n));
+    const l = el("nbEstLectura");
+    if (l) l.innerHTML = estLecturaTxt(dias, n);
+  }
+
+  function estNum(n, sub, etiqueta){
+    const v = Number(n) || 0;
+    return `<span class="nb-est-num${v ? " hay" : ""}"><span class="nb-est-lbl">${esc(etiqueta)}</span>`
+      + (v ? `<b>${numero(v)}</b>` : `<b class="nb-mut">—</b>`)
+      + (sub ? `<small>${esc(sub)}</small>` : "") + `</span>`;
+  }
+
+  function pasaFiltroEst(tipos){
+    const f = st.estFiltro;
+    if (!f) return true;
+    if (f === "tarde") return tipos.includes("tarde") || tipos.includes("poco");
+    if (f === "sin_viajes") return tipos.includes("espera") || tipos.includes("sin_viajes");
+    return tipos.includes(f);
+  }
+
+  function casoEstHtml(k){
+    const tipos = Array.isArray(k.tipos) ? k.tipos : [];
+    const badges = tipos.map((t) => {
+      const x = EST_TIPOS[t];
+      if (!x) return "";
+      let txt = x.txt;
+      if ((t === "tarde" || t === "poco") && k.min_tarde) txt = `Llegó ${minutosTxt(k.min_tarde)} tarde`;
+      if (t === "espera" && k.por_fuera != null) txt = `${minutosTxt(k.por_fuera)} por fuera, sin viajes`;
+      if (t === "sin_gps" && k.rato != null) txt = `${minutosTxt(k.rato)} sin viajes · sin GPS`;
+      return `<span class="nb-badge ${x.cls}">${esc(txt)}</span>`;
+    }).join(" ");
+    const l = [];
+    if (k.marco) {
+      l.push(`Su hora: <b>${esc(k.prog)}</b> · marcó la entrada: <b>${esc(k.marco)}</b>`
+        + (k.marco_dia ? ` del ${esc(diaSemana(k.marco_dia))}` : "")
+        + (k.corregida ? ` <span class="nb-mut">(la base la corrigió a ${esc(k.corregida)})</span>` : ""));
+    } else {
+      l.push(`Turno de <b>${esc(k.prog)}</b> a <b>${esc(k.prog_fin)}</b> · <b>no marcó la entrada</b>`
+        + (k.salida ? ` · sí marcó la salida a las ${esc(k.salida)}` : ""));
+    }
+    if (tipos.includes("sin_marca")) {
+      l.push(`Su bus hizo ${esc(plural(Number(k.viajes) || 0, "viaje", "viajes"))}`
+        + (k.primer ? ` en su turno, de ${esc(k.primer)} a ${esc(k.ultimo || k.primer)}` : " en su turno")
+        + `, y ningún otro conductor marcó entrada con ese bus.`);
+    }
+    const desde = k.desde ? `Desde las ${esc(k.desde)}${k.bus_llego ? " (cuando llegó el bus de su viaje anterior)" : ""}` : "Desde que marcó";
+    if (tipos.includes("espera") || tipos.includes("sin_gps")) {
+      l.push(`${desde} hasta su primer viaje, a las <b>${esc(k.primer)}</b>: ${esc(minutosTxt(k.rato))} sin viajes.`);
+    }
+    if (tipos.includes("sin_viajes")) {
+      l.push(`${desde} hasta las ${esc(k.hasta)}${k.salida && k.salida === k.hasta ? " (cuando marcó la salida)" : " (fin de su turno)"}:`
+        + ` <b>su bus no hizo ningún viaje</b> (${esc(minutosTxt(k.rato))}).`);
+    }
+    if (tipos.some((t) => t === "espera" || t === "sin_gps" || t === "sin_viajes")) {
+      const p = [];
+      if (Number(k.por_fuera)) p.push(`<b>${esc(minutosTxt(k.por_fuera))} por fuera de los puntos</b>`);
+      if (Number(k.en_punto)) p.push(`${esc(minutosTxt(k.en_punto))} en ${k.punto ? esc(k.punto) : "los puntos"} (en la fila)`);
+      if (Number(k.sin_gps_min)) p.push(`${esc(minutosTxt(k.sin_gps_min))} sin GPS`);
+      if (p.length) l.push(`Dónde estuvo el bus: ${p.join(" · ")}.`);
+    }
+    return `<li class="nb-est-caso"><div class="nb-est-caso-cab"><b>${esc(diaSemana(k.fecha))}</b>`
+      + `<span class="nb-mut">${k.turno ? `Turno ${esc(k.turno)}` : "Turno"}${k.bus ? ` · bus ${esc(k.bus)}` : ""}</span> ${badges}</div>`
+      + l.map((x) => `<div class="nb-est-caso-l">${x}</div>`).join("") + `</li>`;
+  }
+
+  function pintarEstConductores(d){
+    const box = el("nbEst");
+    const todos = Array.isArray(d.conductores) ? d.conductores : [];
+    const f = st.estFiltro;
+    const q = sinTildes(st.estBuscar).trim();
+    const lista = todos.filter((c) => {
+      if (f === "tarde" && !(Number(c.tarde) || Number(c.poco))) return false;
+      if (f === "sin_marca" && !Number(c.sin_marca)) return false;
+      if (f === "sin_viajes" && !estSinViajes(c)) return false;
+      if (f === "sin_gps" && !Number(c.sin_gps)) return false;
+      if (!q) return true;
+      return sinTildes(`${c.nombre || ""} ${c.buses || ""} ${c.dni || ""}`).includes(q);
+    });
+    el("nbCuentaEst").textContent = todos.length ? (lista.length === todos.length ? plural(todos.length, "conductor", "conductores")
+      : `${numero(lista.length)} de ${plural(todos.length, "conductor", "conductores")}`) : "";
+    if (!todos.length) {
+      box.innerHTML = `<div class="nb-vacio">No hay turnos programados de su base en este periodo.</div>`;
+      return;
+    }
+    if (!lista.length) {
+      box.innerHTML = `<div class="nb-vacio">Ningún conductor coincide con el filtro.</div>`;
+      return;
+    }
+    const filas = lista.map((c) => {
+      const casos = (Array.isArray(c.casos) ? c.casos : []).filter((k) => pasaFiltroEst(Array.isArray(k.tipos) ? k.tipos : []));
+      const tardeSub = [Number(c.tarde) ? `${minutosTxt(c.min_tarde)} en total` : "", Number(c.poco) ? `+${numero(c.poco)} de 1 a 15 min` : ""]
+        .filter(Boolean).join(" · ");
+      const abierto = st.estAbiertos.has(String(c.dni));
+      const buses = String(c.buses || "").trim();
+      return `<details class="nb-est-cond${estFaltas(c) ? "" : " nb-est-limpio"}" data-dni="${esc(c.dni)}"${abierto ? " open" : ""}>`
+        + `<summary><span class="nb-est-quien"><b>${esc(c.nombre || "Sin nombre")}</b>`
+        + `<span>${esc(plural(Number(c.turnos) || 0, "turno", "turnos"))}${buses ? ` · bus ${esc(buses.split(/\s+/).join(", "))}` : ""}</span></span>`
+        + estNum(c.tarde, tardeSub, "Llegó tarde")
+        + estNum(c.sin_marca, "", "Sin marcar entrada")
+        + estNum(estSinViajes(c), Number(c.sin_gps) ? `+${numero(c.sin_gps)} sin GPS` : "", "Mucho rato sin viajes")
+        + `<span class="nb-est-flecha" aria-hidden="true">&#9656;</span></summary>`
+        + (casos.length
+          ? `<ul class="nb-est-casos">${casos.map(casoEstHtml).join("")}</ul>`
+          : `<div class="nb-est-casos nb-est-nada">${f ? "Nada de esto en el periodo." : "Ninguna novedad en el periodo: llegó a tiempo y su bus trabajó."}</div>`)
+        + `</details>`;
+    }).join("");
+    box.innerHTML = `<div class="nb-est-lista"><div class="nb-est-cab" aria-hidden="true"><span>Conductor</span><span>Llegó tarde</span>`
+      + `<span>Sin marcar entrada</span><span>Mucho rato sin viajes</span><span></span></div>${filas}</div>`;
+  }
+
+  function bindEstadisticas(){
+    el("nbEstPeriodo")?.addEventListener("click", (ev) => {
+      const b = ev.target.closest(".nb-chip[data-dias]");
+      if (!b) return;
+      const n = Number(b.dataset.dias) || 30;
+      el("nbEstPeriodo").querySelectorAll(".nb-chip").forEach((x) => x.classList.toggle("activo", x === b));
+      if (n === st.estDias && st.estadisticas) return;
+      st.estDias = n;
+      st.estDia = -1;
+      cargar({ vista: "estadisticas" });
+    });
+    el("nbEstChips")?.addEventListener("click", (ev) => {
+      const b = ev.target.closest(".nb-chip");
+      if (!b) return;
+      st.estFiltro = b.dataset.e || "";
+      if (st.estadisticas) pintarEstadisticas();
+    });
+    el("nbEstResumen")?.addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-est-f]");
+      if (!b) return;
+      st.estFiltro = st.estFiltro === b.dataset.estF ? "" : (b.dataset.estF || "");
+      if (st.estadisticas) pintarEstadisticas();
+      el("nbHEst")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    el("nbEstBuscar")?.addEventListener("input", (ev) => {
+      st.estBuscar = ev.target.value || "";
+      if (st.estadisticas) pintarEstConductores(st.estadisticas);
+    });
+    const dias = el("nbEstDias");
+    dias?.addEventListener("mouseover", (ev) => {
+      const c = ev.target.closest(".nb-est-c");
+      if (c) verDiaEst(Number(c.dataset.i));
+    });
+    dias?.addEventListener("click", (ev) => {
+      const c = ev.target.closest(".nb-est-c");
+      if (c) verDiaEst(Number(c.dataset.i));
+    });
+    dias?.addEventListener("keydown", (ev) => {
+      if (!ev.target.closest(".nb-est-graf")) return;
+      const n = st.estadisticas && Array.isArray(st.estadisticas.dias) ? st.estadisticas.dias.length : 0;
+      if (!n) return;
+      if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        verDiaEst(st.estDia < 0 ? n - 1 : st.estDia + (ev.key === "ArrowRight" ? 1 : -1));
+      }
+    });
+    // "toggle" no sube: se escucha en la captura, para recordar qué conductores están abiertos.
+    el("nbEst")?.addEventListener("toggle", (ev) => {
+      const det = ev.target;
+      if (!det || !det.classList || !det.classList.contains("nb-est-cond")) return;
+      const k = String(det.dataset.dni || "");
+      if (det.open) st.estAbiertos.add(k); else st.estAbiertos.delete(k);
+    }, true);
+  }
+
+  /* =====================================================================
+     G2. EL CARRO EN APROBAR HORAS (v2.16.0, 10-dic-2026)
+     En cada jornada se junta, para decidir la hora con datos y no a ojo:
+       - el turno programado (bus, puesto, de qué hora a qué hora);
+       - cómo RECIBIÓ el carro: en el relevo (hora del GPS y de quién) o, si es
+         el primer turno del bus, cuándo llegó el carro o salió al primer viaje;
+       - los VIAJES que hizo el bus mientras lo tuvo (y si siguió después del turno);
+       - cómo lo ENTREGÓ: en el relevo (hora del GPS y a quién) o, si es el
+         último turno del bus, cuándo llegó del último viaje;
+       - si la entrada y la salida que marcó cuadran con todo eso.
+     Lo arma afiliados_horas_carro (solo lee; los relevos con la misma regla de la
+     vista Relevos). Se pide aparte de la lista y a lo sumo cada 5 min por jornada.
+     Si la base de datos todavía no la tiene, la jornada se ve como antes.
+     Junto con el carro se pide LO QUE DICE LA BASE (afiliados_horas_lo_de_la_base, 11-dic):
+       - Turnos del día: la fila del bus que manejó (turno 1 y 2, con quién);
+       - Estados del personal: si ese día lo tenía Disponible, en Descanso, Incapacitado...;
+       - lo que ya revisó en Mi base > Novedades de esa entrada o salida (Autorizó / No autorizó y la nota).
+     ===================================================================== */
+  const RPC_HORAS_CARRO = "afiliados_horas_carro";
+  const RPC_HORAS_LO_BASE = "afiliados_horas_lo_de_la_base";
+  const CARRO_CADA_MS = 5 * 60 * 1000;
+  const CARRO_SALIDA_CUADRA = 45;   // min después del último viaje: llevar el bus a su sitio y marcar
+  const CARRO_ESPERA_AVISO = 15;    // min esperando el carro que ya vale la pena decir
+
+  function parCarro(x){
+    return `${x.entrada ? x.entrada.id : ""}/${x.salida ? x.salida.id : ""}`;
+  }
+  function jornadasConCarro(){
+    const d = st.horas;
+    if (!d || !Array.isArray(d.jornadas)) return [];
+    const listo = d.fecha === st.fecha;
+    // las mismas que se ven: por aprobar del día escogido arriba + las de abajo (cuando ya llegaron)
+    return d.jornadas.filter((x) => (x.pendiente && diaJornada(x) === st.fecha) || (listo && !x.pendiente && (x.del_dia || x.sin_buk)));
+  }
+  async function cargarCarros(){
+    if ((st.horasCarroNo && st.horasLoBaseNo) || st.horasCarroCargando || st.vista !== "horas") return;
+    const base = baseActiva();
+    const cli = cliente();
+    if (!base || !cli) return;
+    if (st.horasCarroBase !== base) {
+      st.horasCarro = {};
+      st.horasLoBase = {};
+      st.horasCarroPar = new Map();
+      st.horasCarroBase = base;
+    }
+    const ahora = Date.now();
+    // solo las que faltan, las que cambiaron (marcó la salida) y las de hace más de 5 min
+    const faltan = jornadasConCarro().filter((x) => {
+      const t = st.horasCarroPar.get(String(x.clave));
+      return !t || t.par !== parCarro(x) || ahora - t.en > CARRO_CADA_MS;
+    }).slice(0, 400);
+    if (!faltan.length) return;
+    st.horasCarroCargando = true;
+    const args = {
+      p_jornadas: faltan.map((x) => ({ e: x.entrada ? x.entrada.id : null, s: x.salida ? x.salida.id : null })),
+      p_base: etiquetaBase(base)
+    };
+    // el carro y lo que dice la base se piden a la vez; si una falla, la otra se ve igual
+    const pedir = async (rpc, no) => {
+      if (no) return {};
+      try {
+        const { data, error } = await cli.rpc(rpc, args);
+        if (error) return { error };
+        if (!data || !data.ok) return { error: new Error("La base de datos no devolvió los datos.") };
+        return { data };
+      } catch (error) {
+        return { error };
+      }
+    };
+    // sin la función o sin permiso: esa parte no se muestra (y no se vuelve a pedir)
+    const noEsta = (err) => ["PGRST202", "42501"].includes(String((err && err.code) || ""));
+    let reintentar = false;
+    try {
+      const [rc, rb] = await Promise.all([pedir(RPC_HORAS_CARRO, st.horasCarroNo), pedir(RPC_HORAS_LO_BASE, st.horasLoBaseNo)]);
+      if (st.horasCarroBase !== base) return;
+      if (rc.data) {
+        const c = rc.data.carros || {};
+        faltan.forEach((x) => { const k = String(x.clave); st.horasCarro[k] = c[k] || null; });   // null = sin turno de la base con qué comparar
+      } else if (rc.error && noEsta(rc.error)) {
+        st.horasCarroNo = true;
+      } else if (rc.error) {
+        console.warn("[mi-base] el carro:", rc.error);
+        reintentar = true;
+        faltan.forEach((x) => {
+          const k = String(x.clave);
+          if (!(k in st.horasCarro) || (st.horasCarro[k] && st.horasCarro[k]._error)) st.horasCarro[k] = { _error: true };
+        });
+      }
+      if (rb.data) {
+        const b = rb.data.jornadas || {};
+        faltan.forEach((x) => { const k = String(x.clave); st.horasLoBase[k] = b[k] || null; });
+      } else if (rb.error && noEsta(rb.error)) {
+        st.horasLoBaseNo = true;
+      } else if (rb.error) {
+        console.warn("[mi-base] lo de la base:", rb.error);
+        reintentar = true;
+      }
+      // si algo falló, se vuelve a intentar en un minuto
+      faltan.forEach((x) => {
+        st.horasCarroPar.set(String(x.clave), { par: parCarro(x), en: reintentar ? ahora - CARRO_CADA_MS + 60 * 1000 : ahora });
+      });
+    } finally {
+      st.horasCarroCargando = false;
+    }
+    pintarCarros();
+    // si mientras tanto cambiaron de día, se piden las del día nuevo
+    if (!(st.horasCarroNo && st.horasLoBaseNo) && st.vista === "horas" && jornadasConCarro().some((x) => !st.horasCarroPar.has(String(x.clave)))) {
+      setTimeout(cargarCarros, 0);
+    }
+  }
+  function pintarCarros(){
+    document.querySelectorAll("[data-car]").forEach((n) => {
+      const j = n.dataset.car ? jornadaHoras(n.dataset.car) : null;
+      const html = j ? carroHtml(j) : "";
+      n.innerHTML = html;
+      n.classList.toggle("hidden", !html);
+    });
+    // en Corregir, los atajos del carro
+    if (st.horasItem && !el("nbHorasModal")?.classList.contains("hidden")) hcRevisar();
+  }
+  function carroDe(clave){
+    const c = st.horasCarro ? st.horasCarro[String(clave)] : null;
+    return c && c.turno && !c._error ? c : null;
+  }
+  function puestoTxt(p){
+    return String(p || "").toLowerCase().replace(/\s*-\s*/g, " - ").replace(/\s+/g, " ").trim()
+      .replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase())
+      .replace(/ (Del|De|La|El|Y) /g, (m, w) => ` ${w.toLowerCase()} `);
+  }
+  // El último viaje terminó cuando llegó (si llegó en menos de 3 h; si no, la llegada no es creíble: se usa la salida).
+  function carroFinViajes(v){
+    if (!v || !v.ultimo) return null;
+    if (v.ultimo_llega && minutosEntre(v.ultimo, v.ultimo_llega) <= 180) return v.ultimo_llega;
+    return null;
+  }
+  // Para leer el GPS de una marca con las mismas frases de la vista Relevos.
+  function relevoDeCarro(c){
+    const g = c.gps || {};
+    const hh = (ts) => (ts ? String(ts).slice(11, 16) : null);
+    const rec = Array.isArray(g.recorrido) && g.recorrido.length ? g.recorrido.map(([p, a, b]) => [p, hh(a), hh(b)]) : undefined;
+    const m = c.marcas || {};
+    return {
+      carro_en_entrada: g.en_entrada, carro_en_salida: g.en_salida,
+      gps_desde: hh(g.desde), gps_hasta: hh(g.hasta), recorrido: rec, estado: "entregado",
+      marcas: { e2: m.entrada ? { hora: hh(m.entrada) } : null, s1: m.salida ? { hora: hh(m.salida) } : null }
+    };
+  }
+  function tardeBadge(min){
+    const m = Number(min);
+    if (min == null || !Number.isFinite(m)) return "";
+    if (m > 10) return ` <span class="nb-badge ${m > 30 ? "err" : "warn"}">${esc(minutosTxt(m))} tarde</span>`;
+    if (m < -30) return ` <span class="nb-badge info">${esc(minutosTxt(m))} antes</span>`;
+    return "";
+  }
+  // La hora en la columna de la izquierda: corta ("00:25 del 9" si es otro día).
+  function horaCol(ts, dia){
+    if (!ts) return "—";
+    const h = esc(String(ts).slice(11, 16));
+    return String(ts).slice(0, 10) === dia ? h : `${h} <small>del ${Number(String(ts).slice(8, 10))}</small>`;
+  }
+  // ---- Lo que dice la base (Turnos del día, Estados del personal y Novedades revisadas) ----
+  function loBaseDe(clave){
+    if (st.horasLoBaseNo || !st.horasLoBase) return null;
+    const b = st.horasLoBase[String(clave)];
+    return b && typeof b === "object" ? b : null;
+  }
+  function estadoPersonalTxt(e){
+    const x = NOVEDADES[String(e || "").toUpperCase()];
+    return x ? x.label : puestoTxt(e);
+  }
+  // Disponible y Reconocimiento de ruta: puede trabajar. Pendiente: sin decidir. Lo demás (descanso, incapacidad...): no debía.
+  function estadoPersonalCls(e){
+    const u = String(e || "").toUpperCase();
+    if (u === "DISPONIBLE" || u === "RECONOCIMIENTO DE RUTA") return "info";
+    if (u === "PENDIENTE") return "mut";
+    return "err";
+  }
+  function estadoBadge(e){
+    return e ? ` <span class="nb-badge ${estadoPersonalCls(e)}" title="Estados del personal">${esc(estadoPersonalTxt(e))}</span>` : "";
+  }
+  function horasTurnoTxt(t){
+    return t && (t.desde || t.hasta) ? `${esc(t.desde || "?")}–${esc(t.hasta || "?")}` : "sin hora";
+  }
+  // "Turnos del día" del bus que manejó: el turno 1 y el 2, con quién y su estado
+  function turnosDelDiaHtml(b){
+    const filas = b && Array.isArray(b.programa) ? b.programa : [];
+    return filas.map((f) => {
+      const ts = (Array.isArray(f.turnos) ? f.turnos : []).map((t) => {
+        const quien = t.el ? "<b>él</b>" : t.nombre ? esc(t.nombre) : `<span class="nb-mut">sin conductor</span>`;
+        return `<span class="nb-car-tt${t.el ? " el" : ""}">Turno ${esc(t.n)} · ${horasTurnoTxt(t)} · ${quien}${estadoBadge(t.estado)}</span>`;
+      }).join("");
+      return `<div class="nb-car-prog"><span class="nb-car-prog-tit">Turnos del día · bus ${esc(b.bus)}`
+        + `${f.puesto ? ` · ${esc(puestoTxt(f.puesto))}` : ""}</span>${ts}</div>`;
+    }).join("");
+  }
+  // El turno de otro que, en Turnos del día, termina cuando empieza el suyo (quién traía el carro)
+  function turnoAnteriorDe(b, c){
+    const ini = c && c.turno && c.turno.desde ? String(c.turno.desde).slice(11, 16) : "";
+    if (!b || !ini) return null;
+    for (const f of (Array.isArray(b.programa) ? b.programa : [])) {
+      for (const t of (Array.isArray(f.turnos) ? f.turnos : [])) {
+        if (!t.el && t.nombre && t.hasta === ini) return t;
+      }
+    }
+    return null;
+  }
+  const REVISION_QUE = { motivo: "el motivo", tarde: "la llegada tarde", sin_cerrar: "la jornada sin cerrar", jornada_larga: "la jornada larga" };
+  // La base: su estado ese día, si manejó un bus que no era el suyo y lo que ya revisó en Novedades
+  function laBaseHtml(b){
+    if (!b) return "";
+    const out = [];
+    const u = String(b.estado || "").toUpperCase();
+    if (u) {
+      const cls = estadoPersonalCls(u);
+      out.push({ cls, txt: cls === "err"
+        ? `en Estados del personal la base lo tenía en <b>${esc(estadoPersonalTxt(u))}</b> este día, y marcó`
+        : `en Estados del personal estaba <b>${esc(estadoPersonalTxt(u))}</b> este día` });
+    }
+    const filas = Array.isArray(b.programa) ? b.programa : [];
+    const esSuyo = filas.some((f) => (Array.isArray(f.turnos) ? f.turnos : []).some((t) => t.el));
+    if (filas.length && !esSuyo) {
+      const s = b.suyo;
+      out.push({ cls: "warn", txt: `manejó el bus <b>${esc(b.bus)}</b>, que en Turnos del día no era suyo`
+        + (s ? `; él estaba en el bus <b>${esc(s.bus)}</b>, turno ${esc(s.n)} (${horasTurnoTxt(s)})` : b.en_turnos ? "" : "; él no estaba en Turnos del día") });
+    } else if (!filas.length && b.en_turnos === false) {
+      out.push({ cls: "mut", txt: "no estaba en Turnos del día" });
+    }
+    (Array.isArray(b.revisiones) ? b.revisiones : []).forEach((r) => {
+      const que = `${REVISION_QUE[r.tipo] || "la novedad"}${r.tipo === "motivo" ? ` de la ${r.de === "salida" ? "salida" : "entrada"}` : ""}`;
+      const dijo = r.decision === "autoriza" ? "Autorizó" : r.decision === "no_autoriza" ? "No autorizó" : "Revisó";
+      out.push({ cls: r.decision === "no_autoriza" ? "err" : "ok",
+        txt: `en Novedades: <b>${dijo}</b> ${esc(que)}${r.nota ? `: “${esc(r.nota)}”` : ""}` });
+    });
+    if (!out.length) return "";
+    return `<div class="nb-car-base"><span class="nb-car-base-tit">La base</span>`
+      + out.map((x) => `<span class="nb-car-b ${x.cls}">${x.txt}</span>`).join("") + `</div>`;
+  }
+  function carroRecibe(c, H, b){
+    const r = c.recibe || {};
+    const v = c.viajes || {};
+    if (r.tipo === "relevo") {
+      const de = r.de ? ` de <b>${esc(r.de)}</b>` : "";
+      if (r.estado === "entregado" && r.entrega) {
+        const causa = Number(r.minutos) > 10 && CAUSA_RELEVO[r.causa] ? CAUSA_RELEVO[r.causa].txt : "";
+        return { h: horaCol(r.entrega, c.turno.fecha), fuente: "GPS", nota: causa ? esc(causa) : "",
+          txt: `<b>Recibió el carro</b> en ${esc(lugarRelevo(r.punto))}${de} · relevo de las ${H(r.relevo)}${tardeBadge(r.minutos)}` };
+      }
+      return { h: horaCol(r.relevo, c.turno.fecha), cls: "nb-car-sin", txt: `<b>Relevo</b>${de}: el GPS no muestra a qué hora le entregaron el carro` };
+    }
+    if (r.tipo === "inicio") {
+      if (r.entrega) {
+        const antes = turnoAnteriorDe(b, c);
+        const nota = antes
+          ? `Lo traía <b>${esc(antes.nombre)}</b>: turno ${esc(antes.n)} de ${horasTurnoTxt(antes)} en Turnos del día${estadoBadge(antes.estado)}. `
+            + `Ese turno no está en la programación con cédula, por eso no sale como relevo.`
+          : "No había relevo programado: el carro lo traía otro conductor.";
+        return { h: horaCol(r.entrega, c.turno.fecha), fuente: "GPS", nota,
+          txt: `<b>Recibió el carro</b> en ${esc(lugarRelevo(r.punto))}${r.venia_de ? `: llegó ${esc(delLugar(r.venia_de))}` : ""}` };
+      }
+      return v.primero
+        ? { h: horaCol(v.primero, c.turno.fecha), fuente: "Viajes", txt: `<b>Salió al primer viaje</b>${v.primero_de ? ` ${esc(delLugar(v.primero_de))}` : ""} · es el primer turno del bus` }
+        : { h: "—", cls: "nb-car-sin", txt: "Primer turno del bus" };
+    }
+    return null;
+  }
+  function carroViajes(c, H){
+    const v = c.viajes;
+    if (!v) return null;
+    if (!v.n) return { h: "—", cls: "nb-car-mal", fuente: "Viajes", txt: "<b>Ningún viaje</b> mientras tuvo el carro" };
+    const fin = carroFinViajes(v);
+    const extra = v.despues_fin ? ` · <b>${esc(plural(v.despues_fin, "viaje", "viajes"))} después del fin del turno</b> (${H(c.turno.hasta)})` : "";
+    return { h: `${horaCol(v.primero, c.turno.fecha)} → ${horaCol(fin || v.ultimo, c.turno.fecha)}`, fuente: "Viajes", cls: v.despues_fin ? "nb-car-extra" : "",
+      txt: `<b>${esc(plural(v.n, "viaje", "viajes"))}</b>${extra}` };
+  }
+  function carroEntrega(c, H){
+    const e = c.entrega || {};
+    const v = c.viajes || {};
+    if (e.tipo === "relevo") {
+      const a = e.a ? ` a <b>${esc(e.a)}</b>` : "";
+      if (e.estado === "entregado" && e.entrega) {
+        const causa = Number(e.minutos) > 10 && CAUSA_RELEVO[e.causa] ? CAUSA_RELEVO[e.causa].txt : "";
+        return { h: horaCol(e.entrega, c.turno.fecha), fuente: "GPS", nota: causa ? esc(causa) : "",
+          txt: `<b>Entregó el carro</b> en ${esc(lugarRelevo(e.punto))}${a} · relevo de las ${H(e.relevo)}${tardeBadge(e.minutos)}` };
+      }
+      if (e.estado === "en_curso" || e.estado === "falta") return { h: horaCol(e.relevo, c.turno.fecha), cls: "nb-car-sin", txt: `<b>Relevo</b>${a}: todavía no lo entrega` };
+      return { h: horaCol(e.relevo, c.turno.fecha), cls: "nb-car-sin", txt: `<b>Relevo</b>${a}: el GPS no muestra a qué hora entregó el carro` };
+    }
+    if (e.tipo === "fin") {
+      const fin = carroFinViajes(v);
+      const sigue = v.sigue_n
+        ? `Después de que marcó la salida el bus hizo ${esc(plural(v.sigue_n, "viaje", "viajes"))} más, hasta las ${H(v.sigue_hasta)}: lo tenía otro conductor.` : "";
+      return fin
+        ? { h: horaCol(fin, c.turno.fecha), fuente: "Viajes", nota: sigue, txt: `<b>Llegó del último viaje</b>${v.ultimo_a ? ` ${esc(alLugar(v.ultimo_a))}` : ""} · último turno del bus` }
+        : { h: "—", cls: "nb-car-sin", nota: sigue, txt: "Último turno del bus" };
+    }
+    return null;
+  }
+  // ¿Cuadra la entrada que marcó con el carro?
+  function carroVerEntrada(c, j, H){
+    const e = c.marcas && c.marcas.entrada;
+    if (!j.entrada || !e) return null;
+    const r = c.recibe || {};
+    const v = c.viajes || {};
+    const gps = carroEnMarca(relevoDeCarro(c), "entrada");
+    if (gps && gps.malo) return { cls: gps.cls, txt: esc(gps.txt) };
+    const recibio = r.tipo === "relevo" ? (r.estado === "entregado" ? r.entrega : null) : r.entrega;
+    if (recibio) {
+      const m = minutosEntre(e, recibio);
+      if (m >= CARRO_ESPERA_AVISO) return { cls: "info", txt: `marcó a las ${H(e)} y esperó el carro ${esc(minutosTxt(m))}` };
+      if (m >= -10) return { cls: "ok", txt: `cuadra: marcó a las ${H(e)} y ${m > 0 ? `recibió el carro ${esc(minutosTxt(m))} después` : "el carro ya estaba"}` };
+      return { cls: "warn", txt: `marcó a las ${H(e)}, ${esc(minutosTxt(m))} después de recibir el carro (${H(recibio)})` };
+    }
+    if (r.tipo === "inicio" && v.primero) {
+      const m = minutosEntre(e, v.primero);
+      if (m < -10) return { cls: "warn", txt: `el bus salió al primer viaje a las ${H(v.primero)}, ${esc(minutosTxt(m))} antes de que marcara (${H(e)})` };
+      if (m <= 60) return { cls: "ok", txt: `cuadra: marcó a las ${H(e)} y salió al primer viaje ${m > 0 ? `${esc(minutosTxt(m))} después` : "enseguida"}` };
+      if (m > 120) return { cls: "warn", txt: `marcó a las ${H(e)} y el bus no salió a ningún viaje hasta las ${H(v.primero)} (${esc(minutosTxt(m))} después)` };
+      return { cls: "info", txt: `marcó a las ${H(e)}; el primer viaje salió ${esc(minutosTxt(m))} después` };
+    }
+    return gps && gps.cls === "ok" ? { cls: "ok", txt: esc(gps.txt) } : null;
+  }
+  // ¿Cuadra la salida que marcó con el carro?
+  function carroVerSalida(c, j, H){
+    const s = c.marcas && c.marcas.salida;
+    if (!j.salida || !s) return null;
+    const en = c.entrega || {};
+    const v = c.viajes || {};
+    if (en.tipo === "relevo" && en.estado === "entregado" && en.entrega) {
+      const m = minutosEntre(en.entrega, s);
+      if (en.salida === "cuadra") return { cls: "ok", txt: `cuadra con la entrega del carro: marcó a las ${H(s)}` };
+      if (en.salida === "despues") return { cls: "warn", txt: `marcó a las ${H(s)}, ${esc(minutosTxt(m))} después de entregar el carro (${H(en.entrega)})` };
+      if (en.salida === "antes") return { cls: "err", txt: `marcó a las ${H(s)}, ${esc(minutosTxt(m))} antes de entregar el carro (${H(en.entrega)})` };
+    }
+    const gps = carroEnMarca(relevoDeCarro(c), "salida");
+    if (gps && gps.malo) return { cls: gps.cls, txt: esc(gps.txt) };
+    if (en.tipo === "fin") {
+      const fin = carroFinViajes(v);
+      if (!fin) return { cls: "mut", txt: `marcó a las ${H(s)}; no hay llegada del último viaje con qué comparar` };
+      const m = minutosEntre(fin, s);
+      if (m > CARRO_SALIDA_CUADRA) return { cls: "warn", txt: `marcó a las ${H(s)}, ${esc(minutosTxt(m))} después de que el bus llegó del último viaje (${H(fin)})` };
+      if (m >= 0) return { cls: "ok", txt: `cuadra: marcó a las ${H(s)}, ${esc(minutosTxt(m))} después de que el bus llegó del último viaje` };
+      if (m >= -15) return { cls: "ok", txt: `cuadra: marcó a las ${H(s)}, ${esc(minutosTxt(m))} antes de que el bus llegara del último viaje` };
+      return { cls: "info", txt: `marcó a las ${H(s)}, ${esc(minutosTxt(m))} antes de que el bus llegara del último viaje (${H(fin)})` };
+    }
+    return null;
+  }
+  // En la tarjeta: si marcó la salida mucho después de terminar, se dice hasta dónde la puede bajar la base.
+  function verConPiso(ver, j, H){
+    const p = pisoSalida(j);
+    if (!p || !p.aviso) return ver;
+    const extra = ` · <b>la puede bajar hasta las ${H(p.ts)}, no menos</b>`;
+    // si ya hay un aviso de la salida (naranja o rojo) se le agrega; si decía que cuadraba, se cambia por el aviso
+    const i = ver.findIndex((x) => x[0] === "Salida" && (x[1].cls === "warn" || x[1].cls === "err"));
+    if (i >= 0) return ver.map((x, k) => (k === i ? [x[0], Object.assign({}, x[1], { txt: x[1].txt + extra })] : x));
+    const de = p.tipo === "relevo" ? `después de entregar el carro (${H(p.real)})`
+      : p.tipo === "fin" ? `después de que el bus llegó del último viaje (${H(p.real)})`
+      : `después del fin de su turno (${H(p.real)}); el GPS no muestra a qué hora entregó el carro`;
+    return ver.filter((x) => x[0] !== "Salida").concat([["Salida", { cls: "warn", txt: `marcó a las ${H(p.tope)}, ${esc(minutosTxt(p.min))} ${de}${extra}` }]]);
+  }
+  // Todo en orden de hora: el GPS en los puntos, las marcas, el turno, la entrega y los viajes.
+  function carroPasoAPaso(c, clave, H){
+    const cosas = [];
+    const add = (ts, txt, cls) => { if (ts) cosas.push({ ts, txt, cls: cls || "" }); };
+    const g = c.gps || {};
+    (Array.isArray(g.recorrido) ? g.recorrido : []).forEach(([p, a, b]) => {
+      add(a, `${b ? `${H(a)}–${H(b)}` : `desde ${H(a)}`} · el carro en <b>${esc(nombrePunto(p))}</b>`);
+    });
+    add(c.turno.desde, `${H(c.turno.desde)} · empieza su turno`, "nb-rl-rec-hora");
+    add(c.turno.hasta, `${H(c.turno.hasta)} · termina su turno`, "nb-rl-rec-hora");
+    const m = c.marcas || {};
+    add(m.entrada, `${H(m.entrada)} · marcó la entrada${m.entrada_en ? ` en ${esc(nombrePunto(m.entrada_en))}` : ""}`, "nb-rl-rec-marca");
+    add(m.salida, `${H(m.salida)} · marcó la salida${m.salida_en ? ` en ${esc(nombrePunto(m.salida_en))}` : ""}`, "nb-rl-rec-marca");
+    const r = c.recibe || {};
+    const e = c.entrega || {};
+    const v = c.viajes || {};
+    if (r.entrega) add(r.entrega, `${H(r.entrega)} · recibió el carro${r.punto ? ` en ${esc(lugarRelevo(r.punto))}` : ""}`, "nb-rl-rec-entrega");
+    if (e.entrega) add(e.entrega, `${H(e.entrega)} · entregó el carro${e.punto ? ` en ${esc(lugarRelevo(e.punto))}` : ""}`, "nb-rl-rec-entrega");
+    if (v.primero) add(v.primero, `${H(v.primero)} · salió al primer viaje${v.primero_de ? ` ${esc(delLugar(v.primero_de))}` : ""}`);
+    const fin = carroFinViajes(v);
+    if (fin) add(fin, `${H(fin)} · llegó del último viaje${v.ultimo_a ? ` ${esc(alLugar(v.ultimo_a))}` : ""}`);
+    if (cosas.length < 4) return "";
+    cosas.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+    const tit = `Paso a paso${g.desde ? ` · GPS de los puntos de ${H(g.desde)} a ${H(g.hasta)}` : " · sin GPS de los puntos ese día"}`;
+    const abierto = st.horasCarroAbiertos.has(String(clave));
+    return `<details class="nb-rl-rec nb-car-rec" data-car-rec="${esc(clave)}"${abierto ? " open" : ""}><summary>${tit}</summary>`
+      + `<ol>${cosas.map((x) => `<li class="${x.cls}">${x.txt}</li>`).join("")}</ol></details>`;
+  }
+  function carroCaja(j){
+    const h = carroHtml(j);
+    return `<div class="nb-car${h ? "" : " hidden"}" data-car="${esc(j.clave)}">${h}</div>`;
+  }
+  function carroHtml(j){
+    if (!j) return "";
+    const k = String(j.clave);
+    const b = loBaseDe(k);
+    const prog = turnosDelDiaHtml(b);
+    const base = laBaseHtml(b);
+    if (st.horasCarroNo) {
+      return prog || base ? `<div class="nb-car-cab"><span class="nb-car-tit">Lo que dice la base</span></div>${prog}${base}` : "";
+    }
+    if (!st.horasCarro || !(k in st.horasCarro)) return `<span class="nb-car-cargando">Buscando el turno, el relevo y el GPS del carro…</span>`;
+    const c = st.horasCarro[k];
+    if (c && c._error) return `<span class="nb-mut">No se pudo traer lo del carro. Se intenta otra vez en un minuto.</span>${prog}${base}`;
+    if (!c || !c.turno) {
+      const sin = b && b.en_turnos
+        ? "Sin turno en la programación con su cédula a esta hora (en Turnos del día sí está): no hay carro con qué comparar."
+        : "Sin turno en la programación de la base a esta hora: no hay carro con qué comparar.";
+      return (prog || base ? `<div class="nb-car-cab"><span class="nb-car-tit">El carro</span></div>` : "")
+        + `${prog}<span class="nb-mut">${sin}</span>${base}`;
+    }
+    const t = c.turno;
+    const H = (ts) => (ts ? esc(cuandoTs(ts, t.fecha)) : "?");
+    const disp = !t.bus && String(t.puesto || "").toUpperCase() === "DISPONIBLE";
+    const cab = `<div class="nb-car-cab"><span class="nb-car-tit">El carro</span>`
+      + (disp
+        ? `<span><b>Disponible</b>, sin bus fijo (turno de ${H(t.desde)} a ${H(t.hasta)})</span>`
+        : `<span>${t.bus ? `Bus <b>${esc(t.bus)}</b> · ` : ""}Turno ${esc(t.n || "?")} de <b>${H(t.desde)}</b> a <b>${H(t.hasta)}</b>`
+          + `${t.puesto ? ` · ${esc(puestoTxt(t.puesto))}` : ""}</span>`)
+      + `${c.bus_marca ? `<span class="nb-car-ojo">Marcó con el bus ${esc(c.bus_marca)}</span>` : ""}</div>`;
+    if (!t.bus) {
+      // Sin bus en su turno (disponible): si marcó con un bus, se mira lo que hizo ese bus entre su entrada y su salida
+      const v = c.viajes;
+      if (!c.bus_marca || !v) return cab + prog + `<span class="nb-mut">Ese turno no tiene bus: no hay viajes ni GPS con qué comparar.</span>` + base;
+      const fin = carroFinViajes(v);
+      const paso = v.n
+        ? { h: `${horaCol(v.primero, t.fecha)} → ${horaCol(fin || v.ultimo, t.fecha)}`, fuente: "Viajes",
+            txt: `<b>${esc(plural(v.n, "viaje", "viajes"))}</b> del bus ${esc(c.bus_marca)} entre su entrada y su salida${fin && v.ultimo_a ? ` · el último llegó ${esc(alLugar(v.ultimo_a))}` : ""}` }
+        : { h: "—", cls: "nb-car-mal", fuente: "Viajes", txt: `<b>Ningún viaje</b> del bus ${esc(c.bus_marca)} entre su entrada y su salida` };
+      const ver = verConPiso([["Entrada", carroVerEntrada(Object.assign({}, c, { recibe: { tipo: "inicio" } }), j, H)],
+                   ["Salida", carroVerSalida(Object.assign({}, c, { entrega: { tipo: "fin" } }), j, H)]].filter((x) => x[1]), j, H);
+      return cab + prog
+        + `<span class="nb-mut">Su turno no tiene bus: se compara con el bus ${esc(c.bus_marca)}, con el que marcó.</span>`
+        + `<ol class="nb-car-pasos"><li class="nb-car-paso${paso.cls ? ` ${paso.cls}` : ""}"><span class="nb-car-h">${paso.h}</span>`
+        + `<span class="nb-car-txt">${paso.txt} <span class="nb-car-fuente">${paso.fuente}</span></span></li></ol>`
+        + (ver.length ? `<div class="nb-car-ver">${ver.map(([tit, x]) => `<span class="nb-car-v ${x.cls}"><b>${tit}:</b> ${x.txt}</span>`).join("")}</div>` : "")
+        + base;
+    }
+    const pasos = [carroRecibe(c, H, b), carroViajes(c, H), carroEntrega(c, H)].filter(Boolean);
+    const ver = verConPiso([["Entrada", carroVerEntrada(c, j, H)], ["Salida", carroVerSalida(c, j, H)]].filter((x) => x[1]), j, H);
+    return cab + prog
+      + `<ol class="nb-car-pasos">${pasos.map((p) => `<li class="nb-car-paso${p.cls ? ` ${p.cls}` : ""}">`
+        + `<span class="nb-car-h">${p.h}</span><span class="nb-car-txt">${p.txt}`
+        + `${p.fuente ? ` <span class="nb-car-fuente">${p.fuente}</span>` : ""}${p.nota ? `<span class="nb-car-nota">${p.nota}</span>` : ""}</span></li>`).join("")}</ol>`
+      + (ver.length ? `<div class="nb-car-ver">${ver.map(([tit, v]) => `<span class="nb-car-v ${v.cls}"><b>${tit}:</b> ${v.txt}</span>`).join("")}</div>` : "")
+      + base
+      + carroPasoAPaso(c, k, H);
+  }
+  // Atajos de Corregir que salen del carro (la regla de la entrada y el tope de la salida se revisan igual).
+  function hcAtajosCarro(pre, m, entTs){
+    const x = st.horasItem;
+    const c = x ? carroDe(x.clave) : null;
+    if (!c) return [];
+    const out = [];
+    const ahora = ahoraBogota();
+    if (pre === "S") {
+      const en = c.entrega || {};
+      let a = null;
+      if (en.tipo === "relevo" && en.estado === "entregado" && en.entrega) a = { txt: "Entregó el carro", ts: en.entrega };
+      else if (en.tipo === "fin" && carroFinViajes(c.viajes)) a = { txt: "Llegó del último viaje", ts: carroFinViajes(c.viajes) };
+      if (a && a.ts <= topeSalida(m) && a.ts <= ahora && (!entTs || a.ts > entTs)) out.push(a);
+    } else {
+      const r = c.recibe || {};
+      const v = c.viajes || {};
+      const marco = marcaTs(m.fecha_marcada || m.fecha, m.hora_marcada || m.hora);
+      const lim = (reglaEntrada(m) || {}).ts || marco;
+      if (r.tipo === "inicio" && !r.entrega && v.primero && v.primero < marco && v.primero >= lim && v.primero <= ahora) {
+        out.push({ txt: "Salió al primer viaje", ts: v.primero });
+      }
+    }
+    return out;
+  }
+
+  /* =====================================================================
+     G. APROBAR HORAS (v2.16.0, 10-dic-2026)
+     Las entradas y salidas de los conductores de la base (por ahora la Base 3) NO
+     van a Buk desde el biometrico: la base las aprueba aqui, o las corrige con una
+     nota, y al aprobar CombuAsigna las manda a Buk (primero la entrada).
+     Las reglas las pone la base de datos (afiliados_aprobar_jornada); aqui se
+     revisan antes solo para avisar rapido:
+       - la entrada no puede quedar antes de 15 min de la hora del turno, salvo que
+         el conductor de verdad haya llegado antes (entonces, no antes de su marca);
+       - la salida despues de la entrada y sin pasar 16 h; nada en el futuro;
+       - la salida no mas abajo de cuando de verdad termino (11-dic, el PISO): cuando entrego el carro en
+         el relevo (GPS); si es el ultimo turno del bus, cuando llego del ultimo viaje; sin ese GPS, el fin
+         de su turno. Si marco antes de eso, no se puede bajar (ver pisoSalida);
+       - toda correccion lleva nota.
+     Aprobada es definitiva: en Buk no se puede borrar.
+     ===================================================================== */
+  const BUK_FN = "enviar-asistencia-buk";
+  const BUK_CONSULTA = "consultar-colaborador-buk";
+  const BUK_OBRA_DEFECTO = 39305;
+
+  // Se ve si la base aprueba horas, o si le quedaron horas por aprobar o por llegar a Buk
+  // (por ejemplo, si apagaron la aprobacion: lo que ya esperaba se sigue aprobando aqui).
+  function hayHorasQueVer(data){
+    if (!data || data.ok === false) return false;
+    return !!(data.activa || Number(data.pendientes) > 0 || (Array.isArray(data.jornadas) && data.jornadas.some((j) => j && (j.pendiente || j.sin_buk))));
+  }
+  function actualizarBotonHoras(data){
+    const ver = hayHorasQueVer(data);
+    el("nbVistaBtnHoras")?.classList.toggle("hidden", !ver);
+    const n = el("nbNumHoras");
+    if (n) n.textContent = ver && data.pendientes ? String(data.pendientes) : "";
+    if (!ver && st.vista === "horas") cambiarVista("novedades");
+  }
+  function precargarHoras(base){
+    if (!base || st.horasBase === base) return;
+    st.horasBase = base;
+    cargar({ vista: "horas", silencioso: true });
+  }
+  function ahoraBogota(){
+    // "YYYY-MM-DDTHH:MM" en hora de Colombia
+    try {
+      const p = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
+      const g = (t) => (p.find((x) => x.type === t) || {}).value || "";
+      return `${g("year")}-${g("month")}-${g("day")}T${g("hour")}:${g("minute")}`;
+    } catch (_) {
+      return new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 16);
+    }
+  }
+  const hhmm = (t) => String(t || "").slice(0, 5);
+  const marcaTs = (f, t) => `${f}T${hhmm(t)}`;
+  function minutosEntre(a, b){
+    return Math.round((Date.parse(`${b}:00Z`) - Date.parse(`${a}:00Z`)) / 60000);
+  }
+  function soloDigitos(v){
+    return String(v || "").replace(/\D/g, "");
+  }
+  function pendienteDe(m){
+    return !!(m && m.estado === "pendiente");
+  }
+  function jornadaHoras(clave){
+    return ((st.horas && st.horas.jornadas) || []).find((x) => String(x.clave) === String(clave)) || null;
+  }
+  // El día de la jornada = el día de la entrada (o de la salida si no hay entrada): el mismo de la base de datos
+  function diaJornada(x){
+    return (x && ((x.entrada && x.entrada.fecha) || (x.salida && x.salida.fecha))) || "";
+  }
+  function diaSemanaCorto(iso){
+    const d = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][new Date(`${iso}T12:00:00Z`).getUTCDay()] || "";
+    return `${d} ${fechaCorta(iso)}`.trim();
+  }
+
+  function estadoMarcaHtml(m){
+    if (!m) return "";
+    if (m.estado === "pendiente") return `<span class="nb-badge warn">Por aprobar</span>`;
+    if (m.estado === "directa") return `<span class="nb-badge mut">${m.enviado_buk ? "Directo a Buk" : "Directo (no está en Buk)"}</span>`;
+    if (m.enviado_buk) return `<span class="nb-badge ok">Aprobada · en Buk</span>`;
+    if (m.buk_error) return `<span class="nb-badge err">Aprobada · Buk no la recibió</span>`;
+    return `<span class="nb-badge info">Aprobada · falta enviar a Buk</span>`;
+  }
+  function lineaMarcaHoras(tit, m){
+    if (!m) {
+      return `<span class="nb-hm-linea"><span class="nb-hm-tit">${tit}</span>`
+        + `<span class="nb-mut">${tit === "Salida" ? "Todavía no ha marcado la salida" : "Sin entrada"}</span></span>`;
+    }
+    const otroDia = m.fecha !== st.fecha ? ` <span class="nb-mut">${esc(fechaCorta(m.fecha))}</span>` : "";
+    const marco = m.hora_marcada
+      ? ` <span class="nb-mut">(marcó ${esc(hhmm(m.hora_marcada))}${m.fecha_marcada && m.fecha_marcada !== m.fecha ? ` del ${esc(fechaCorta(m.fecha_marcada))}` : ""})</span>`
+      : "";
+    let prog = "";
+    if (m.programada && m.programada.hora) {
+      const min = Number(m.minutos);
+      const dif = isNaN(min) || m.minutos == null ? ""
+        : tit === "Entrada"
+          ? (min < 0 ? ` · llegó ${minutosTxt(min)} antes` : min > 0 ? ` · ${minutosTxt(min)} tarde` : " · a la hora")
+          : (min < 0 ? ` · ${minutosTxt(min)} antes` : min > 0 ? ` · ${minutosTxt(min)} después` : "");
+      prog = ` · ${tit === "Entrada" ? "turno" : "fin"} ${esc(m.programada.hora)}${dif}`;
+    } else if (tit === "Entrada") {
+      prog = " · sin turno programado";
+    }
+    const bukErr = m.estado === "aprobada" && !m.enviado_buk && m.buk_error
+      ? `<span class="nb-rev-error nb-hm-buk">Buk: ${esc(m.buk_error)}</span>` : "";
+    return `<span class="nb-hm-linea"><span class="nb-hm-tit">${tit}</span><strong>${esc(hhmm(m.hora))}</strong>${otroDia}${marco}`
+      + `<span class="nb-mut">${prog}</span> ${estadoMarcaHtml(m)}${bukErr}</span>`;
+  }
+  function motivosHoras(j){
+    const out = [];
+    [j.entrada, j.salida].forEach((m) => {
+      const t = String((m && m.observacion) || "");
+      // la observacion trae partes separadas por " | "; las automaticas (vehiculo, base, ubicacion) no se muestran
+      t.split(/\s*\|\s*/).forEach((p) => {
+        const s = p.trim();
+        if (!s || /^Conductor: vehiculo/i.test(s) || /^Marca desde movil/i.test(s) || /^Validacion facial/i.test(s)
+            || /^HORA PUESTA A MANO/i.test(s) || /^editada por admin/i.test(s) || /ubicaci[oó]n simulada/i.test(s)) return;
+        const x = leerMotivo(s);
+        out.push(`<span class="nb-motivo-det"><span class="nb-badge ${x.cls}">${esc(x.tipo)}</span> ${x.det ? esc(x.det) + " " : ""}${x.txt ? `“${esc(x.txt)}”` : ""}</span>`);
+      });
+    });
+    return out.join("");
+  }
+  function notaAprobacion(j){
+    const m = [j.entrada, j.salida].find((x) => x && x.estado === "aprobada" && x.aprobada_por);
+    if (!m) return "";
+    const cuando = m.aprobada_at ? `${fechaCorta(String(m.aprobada_at).slice(0, 10))} ${horaDe(m.aprobada_at)}` : "";
+    return `<span class="nb-rev-nota"><b>✔ Aprobada${cuando ? ` el ${esc(cuando)}` : ""}</b>${m.nota ? `: ${esc(m.nota)}` : ""}</span>`;
+  }
+  function tarjetaHoras(j, puede){
+    const e = j.entrada;
+    const s = j.salida;
+    const bus = (e && e.bus) || (s && s.bus) || "";
+    const foto = (e && e.foto) || (s && s.foto) || "";
+    const sinEnviar = [e, s].some((m) => m && m.estado === "aprobada" && !m.enviado_buk);
+    const k = esc(j.clave);
+    let acc = "";
+    if (puede && j.pendiente) {
+      acc = `<button type="button" class="btn btn-primary" data-h-aprobar="${k}">Aprobar</button>`
+        + `<button type="button" class="btn btn-ghost" data-h-corregir="${k}">Corregir</button>`;
+    } else if (puede && sinEnviar) {
+      acc = `<button type="button" class="btn btn-ghost" data-h-reenviar="${k}">Enviar a Buk otra vez</button>`;
+    }
+    const sel = puede && j.pendiente
+      ? `<label class="nb-hm-sel" title="Marcar para aprobar"><input type="checkbox" data-h-sel="${k}"${st.horasSel.has(String(j.clave)) ? " checked" : ""} aria-label="Marcar a ${esc(j.nombre)}"></label>`
+      : "";
+    return `<div class="nb-rev nb-hm${j.pendiente ? "" : " nb-rev-hecha"}" data-h-clave="${k}">${sel}`
+      + `<span class="nb-motivo-foto">${foto ? fotoHtml(foto) : `<span class="nb-foto sin nb-foto-vacia"></span>`}</span>`
+      + `<span class="nb-motivo-cuerpo">`
+      + `<span class="nb-motivo-top"><span class="nb-rev-quien">${esc(j.nombre || "Conductor")}</span>`
+      + `<span class="nb-mut">${esc(cedula(j.dni))}${bus ? ` · Bus <b>${esc(partirBus(bus).num || bus)}</b>` : ""}${j.horas != null ? ` · ${esc(horasTxt(j.horas))}` : ""}</span></span>`
+      + lineaMarcaHoras("Entrada", e) + lineaMarcaHoras("Salida", s)
+      + carroCaja(j)
+      + motivosHoras(j) + notaAprobacion(j)
+      + `</span><span class="nb-rev-accion nb-hm-acc">${acc}</span></div>`;
+  }
+  function coincideHoras(j, q){
+    if (!q) return true;
+    const t = sinTildes([j.nombre, j.dni, soloDigitos(j.dni), j.entrada && j.entrada.bus, j.salida && j.salida.bus].join(" "));
+    return t.includes(q);
+  }
+  function pintarAprobarHoras(){
+    const d = st.horas;
+    if (!d) return;
+    pintarCabeza(d.base);
+    actualizarBotonHoras(d);
+    const puede = !!d.puede_aprobar;
+    const q = sinTildes(st.horasBuscar).trim();
+    const todas = Array.isArray(d.jornadas) ? d.jornadas : [];
+    const pend = todas.filter((x) => x.pendiente);
+    // La fecha de arriba manda: "Por aprobar" muestra solo las jornadas de ese día (las de otros días, en la fila de días)
+    const pendDia = pend.filter((x) => diaJornada(x) === st.fecha);
+    // las del dia ya aprobadas o directas, y las aprobadas de cualquier dia que Buk todavia no recibio
+    // (si la base de datos todavía no contestó por este día, esa parte dice "Cargando")
+    const listo = d.fecha === st.fecha;
+    const delDia = listo ? todas.filter((x) => !x.pendiente && (x.del_dia || x.sin_buk)) : [];
+    const vivas = new Set(pendDia.map((x) => String(x.clave)));   // al cambiar de día se desmarcan las del otro día
+    [...st.horasSel].forEach((k) => { if (!vivas.has(k)) st.horasSel.delete(k); });
+    const pendB = pend.filter((x) => coincideHoras(x, q));
+    const pendV = pendB.filter((x) => diaJornada(x) === st.fecha);
+    const diaV = delDia.filter((x) => coincideHoras(x, q));
+    const ay = el("nbHorasAyuda");
+    if (ay) {
+      const apagada = d.activa ? "" : `<b>La aprobación de horas está apagada:</b> las marcas nuevas van directo a Buk. Estas quedaron esperando de antes y se aprueban aquí. `;
+      ay.innerHTML = apagada + (puede
+        ? `Las entradas y salidas de sus conductores <b>no llegan a Buk</b> hasta que la base las aprueba. Revise la hora y toque <b>Aprobar</b>, o <b>Corregir</b> si hace falta (con nota). La entrada no puede quedar antes de <b>${esc(d.minutos_antes || 15)} min</b> de la hora del turno, salvo que el conductor haya llegado antes, y la salida no puede quedar <b>después de la hora en que marcó</b> ni <b>antes de cuando de verdad terminó</b> (cuando entregó el carro en el relevo o, si es el último turno del bus, cuando llegó del último viaje). Al aprobar se envía a Buk y ya no se puede cambiar.`
+        : `Solo la cuenta de la base aprueba estas horas. Aquí se ven las que esperan y las ya aprobadas.`);
+    }
+    const cuenta = (id, n) => { const e = el(id); if (e) e.textContent = n ? `(${n})` : ""; };
+    cuenta("nbCuentaHoras", pendDia.length);
+    cuenta("nbCuentaHorasDia", delDia.length);
+    const tit = el("nbHorasFechaTit");
+    if (tit) tit.textContent = st.fecha ? ` · ${fechaLarga(st.fecha)}${st.fecha === hoy() ? " (hoy)" : ""}` : "";
+    pintarDiasHoras(pendB, pend.length);
+    // Por aprobar del día escogido arriba
+    let html = "";
+    if (!pendV.length) {
+      const otros = pendB.length;
+      const txt = q
+        ? (otros ? "Ninguna por aprobar de este día con esa búsqueda. Hay en otro día: tóquelo arriba." : "Ninguna por aprobar con esa búsqueda.")
+        : (pend.length ? "Este día no tiene horas por aprobar. Las que faltan son de los días de arriba: toque uno." : "No hay horas por aprobar. ✔");
+      html = `<div class="nb-vacio${pend.length ? "" : " nb-vacio-ok"}">${txt}</div>`;
+    } else {
+      html = pendV.map((x) => tarjetaHoras(x, puede)).join("");
+    }
+    el("nbHorasPendientes").innerHTML = html;
+    el("nbHorasDia").innerHTML = !listo
+      ? `<div class="nb-vacio">Cargando…</div>`
+      : diaV.length
+        ? diaV.map((x) => tarjetaHoras(x, puede)).join("")
+        : `<div class="nb-vacio">${q ? "Ninguna con esa búsqueda." : "Ninguna jornada aprobada este día todavía."}</div>`;
+    const todasCaja = el("nbHorasTodas");
+    if (todasCaja) {
+      todasCaja.disabled = !puede || !pendV.length;
+      todasCaja.checked = !!pendV.length && pendV.every((x) => st.horasSel.has(String(x.clave)));
+      todasCaja.parentElement?.classList.toggle("hidden", !puede);
+    }
+    actualizarBotonMarcadas();
+    const fotos = [...pendV, ...diaV].map((x) => (x.entrada && x.entrada.foto) || (x.salida && x.salida.foto)).filter(Boolean);
+    firmar(fotos).then(pintarFotos).catch((e) => console.warn("[mi-base] fotos horas:", e));
+    cargarCarros();
+  }
+  // Fila de días con horas por aprobar: "mar 8 dic · 40", "mié 9 dic · 60"... El de la fecha de arriba va marcado.
+  // Solo sale si hay horas por aprobar en un día distinto al escogido.
+  function pintarDiasHoras(pend, total){
+    const caja = el("nbHorasDias");
+    if (!caja) return;
+    const n = new Map();
+    pend.forEach((x) => { const f = diaJornada(x); if (f) n.set(f, (n.get(f) || 0) + 1); });
+    const otros = [...n.keys()].filter((f) => f !== st.fecha);
+    if (!otros.length || !total) {
+      caja.innerHTML = "";
+      caja.classList.add("hidden");
+      return;
+    }
+    if (st.fecha && !n.has(st.fecha)) n.set(st.fecha, 0);
+    const h = hoy();
+    const minimo = masDias(h, -DIAS_ATRAS);
+    caja.innerHTML = `<span class="nb-hm-dias-tit">Días con horas por aprobar:</span>`
+      + [...n.keys()].sort().map((f) => {
+        const es = f === st.fecha;
+        const fuera = f < minimo;
+        return `<button type="button" class="nb-hm-diab${es ? " es" : ""}${n.get(f) ? "" : " cero"}" data-h-dia="${esc(f)}"`
+          + `${es ? ' aria-current="date"' : ""}${fuera ? " disabled" : ""}`
+          + ` title="${esc(fechaLarga(f))}: ${n.get(f)} por aprobar">${esc(diaSemanaCorto(f))}${f === h ? " (hoy)" : ""}`
+          + ` · <b>${n.get(f)}</b></button>`;
+      }).join("");
+    caja.classList.remove("hidden");
+  }
+  function actualizarBotonMarcadas(){
+    const b = el("nbHorasAprobarMarcadas");
+    if (!b) return;
+    const n = st.horasSel.size;
+    const puede = !!(st.horas && st.horas.puede_aprobar);
+    b.classList.toggle("hidden", !puede);
+    b.disabled = !puede || !n || st.horasOcupado;
+    b.textContent = n ? `Aprobar marcadas (${n})` : "Aprobar marcadas";
+  }
+
+  // Aprueba en la base de datos y manda a Buk. cambios: { eFecha, eHora, sFecha, sHora } (solo lo que cambio).
+  async function aprobarJornadaHoras(x, cambios, nota){
+    const cli = cliente();
+    if (!cli) throw new Error("No hay conexión con la base de datos.");
+    const e = pendienteDe(x.entrada) ? x.entrada : null;
+    const s = pendienteDe(x.salida) ? x.salida : null;
+    if (!e && !s) throw new Error("Esta jornada ya no tiene horas por aprobar.");
+    const c = cambios || {};
+    const { data, error } = await cli.rpc(RPC_APROBAR, {
+      p_base: etiquetaBase(baseActiva()),
+      p_entrada: e ? e.id : null,
+      p_entrada_fecha: e && c.eFecha ? c.eFecha : null,
+      p_entrada_hora: e && c.eHora ? c.eHora : null,
+      p_salida: s ? s.id : null,
+      p_salida_fecha: s && c.sFecha ? c.sFecha : null,
+      p_salida_hora: s && c.sHora ? c.sHora : null,
+      p_nota: nota || null
+    });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error("La base de datos no aprobó la jornada.");
+    // ya quedo aprobada: aunque Buk falle, se ve como "falta enviar a Buk" y se puede reenviar
+    [e, s].forEach((m) => { if (m) m.estado = "aprobada"; });
+    x.pendiente = false;
+    return enviarHorasABuk(data.marcas || []);
+  }
+  async function obraDeBuk(dni){
+    try {
+      const { data, error } = await cliente().functions.invoke(BUK_CONSULTA, { body: { dni_colaborador: dni } });
+      if (error || !data || !data.ok) return null;
+      return data.obra_id_principal || (Array.isArray(data.obra_ids) ? data.obra_ids[0] : null) || null;
+    } catch (_) {
+      return null;
+    }
+  }
+  function errorDeBuk(r){
+    const d = r && r.data;
+    const intentos = (d && Array.isArray(d.intentos)) ? d.intentos : [];
+    const errores = intentos.map((i) => (i && (i.error || (i.respuesta && i.respuesta.error))) || "").filter(Boolean).map(String);
+    const ruido = (t) => /no pertenece al recinto|pertenece al recinto/i.test(t);
+    return errores.find((t) => /ya existe una marca/i.test(t)) || errores.find((t) => !ruido(t)) || (d && d.error)
+      || errores[0] || (r && r.error && r.error.message) || "Buk no respondió.";
+  }
+  // Manda las marcas a Buk en orden (la funcion Edge deja el resultado escrito en cada marca).
+  async function enviarHorasABuk(marcas){
+    const cli = cliente();
+    const res = { ok: 0, fallas: [] };
+    for (const m of marcas) {
+      const dni = soloDigitos(m.dni_colaborador);
+      const obra = m.obra_id || await obraDeBuk(dni) || BUK_OBRA_DEFECTO;
+      const body = { asistencia_id: m.asistencia_id, obra_id: obra, dni_colaborador: dni, jornada: m.jornada,
+        fecha: m.fecha, hora: String(m.hora).slice(0, 8), sentido: m.sentido };
+      let r = { data: null, error: null };
+      for (let i = 1; i <= 3; i += 1) {   // como el biometrico: reintento solo si no hubo respuesta
+        try {
+          r = await cli.functions.invoke(BUK_FN, { body });
+        } catch (err) {
+          r = { data: null, error: err };
+        }
+        if (r.data) break;
+        if (i < 3) await new Promise((ok) => setTimeout(ok, 900 * i));
+      }
+      if (!r.error && r.data && r.data.ok) { res.ok += 1; continue; }
+      const det = String(errorDeBuk(r));
+      res.fallas.push({ sentido: m.sentido, error: det });
+      // sin la entrada Buk no recibe la salida (salvo que la entrada ya estuviera en Buk)
+      if (m.sentido === "entrada" && !/ya existe una marca/i.test(det)) break;
+    }
+    return res;
+  }
+  function textoBuk(res){
+    if (!res || !res.fallas.length) return "aprobada y enviada a Buk";
+    return `aprobada, pero Buk no la recibió (${res.fallas.map((f) => `${f.sentido}: ${f.error}`).join("; ")}). Use «Enviar a Buk otra vez».`;
+  }
+  function errorTexto(err){
+    const c = String(err?.code || "");
+    if (c === "PGRST202") return "Esta parte todavía no está activa en la base de datos.";
+    if (c === "42501" || c === "22023" || c === "P0001") return String(err.message || "");
+    if (!navigator.onLine || /fetch|network|Failed to fetch|NetworkError/i.test(String(err?.message || ""))) {
+      return "Sin conexión: no se aprobó. Intente de nuevo.";
+    }
+    return `No se aprobó: ${String(err?.message || err)}`;
+  }
+  function resumenJornada(x){
+    const p = [];
+    if (pendienteDe(x.entrada)) p.push(`entrada ${hhmm(x.entrada.hora)}`);
+    if (pendienteDe(x.salida)) p.push(`salida ${hhmm(x.salida.hora)}`);
+    return p.join(" y ");
+  }
+  async function aprobarUnaHoras(clave){
+    const x = jornadaHoras(clave);
+    if (!x || !x.pendiente || st.horasOcupado || !(st.horas && st.horas.puede_aprobar)) return;
+    if (!confirm(`¿Aprobar ${resumenJornada(x)} de ${x.nombre} y enviarla a Buk?\nDespués ya no se puede cambiar.`)) return;
+    st.horasOcupado = true;
+    marcarOcupada(clave, true);
+    try {
+      const res = await aprobarJornadaHoras(x, null, null);
+      st.horasSel.delete(String(clave));
+      if (typeof showToast === "function") showToast(`${x.nombre}: ${textoBuk(res)}`, res.fallas.length ? "warn" : "ok");
+    } catch (err) {
+      if (typeof showToast === "function") showToast(errorTexto(err), "warn");
+    } finally {
+      st.horasOcupado = false;
+      await cargar({ vista: "horas", silencioso: true });
+    }
+  }
+  function marcarOcupada(clave, si){
+    const fila = document.querySelector(`[data-h-clave="${CSS.escape(String(clave))}"]`);
+    fila?.classList.toggle("nb-hm-ocupada", si);
+    fila?.querySelectorAll("button").forEach((b) => { b.disabled = si; });
+  }
+  async function aprobarMarcadasHoras(){
+    const d = st.horas;
+    if (!d || !d.puede_aprobar || st.horasOcupado) return;
+    const lista = (d.jornadas || []).filter((x) => x.pendiente && st.horasSel.has(String(x.clave)));
+    if (!lista.length) return;
+    if (!confirm(`¿Aprobar ${plural(lista.length, "jornada", "jornadas")} tal como las marcaron los conductores y enviarlas a Buk?\nDespués ya no se pueden cambiar.`)) return;
+    st.horasOcupado = true;
+    actualizarBotonMarcadas();
+    let bien = 0;
+    const conBuk = [];
+    const malas = [];
+    for (let i = 0; i < lista.length; i += 1) {
+      const x = lista[i];
+      setEstado(`Aprobando ${i + 1} de ${lista.length}…`, "cargando");
+      marcarOcupada(x.clave, true);
+      try {
+        const res = await aprobarJornadaHoras(x, null, null);
+        bien += 1;
+        st.horasSel.delete(String(x.clave));
+        if (res.fallas.length) conBuk.push(x.nombre);
+      } catch (err) {
+        malas.push(`${x.nombre}: ${errorTexto(err)}`);
+        if (!navigator.onLine) break;
+      }
+    }
+    st.horasOcupado = false;
+    const partes = [`${plural(bien, "jornada aprobada", "jornadas aprobadas")}`];
+    if (conBuk.length) partes.push(`${conBuk.length} sin llegar a Buk (use «Enviar a Buk otra vez»)`);
+    if (malas.length) partes.push(`${malas.length} no se aprobaron: ${malas.slice(0, 3).join(" · ")}`);
+    if (typeof showToast === "function") showToast(partes.join(". ") + ".", malas.length || conBuk.length ? "warn" : "ok");
+    await cargar({ vista: "horas", silencioso: true });
+  }
+  async function reenviarHoras(clave){
+    const x = jornadaHoras(clave);
+    if (!x || st.horasOcupado) return;
+    const marcas = [x.entrada, x.salida]
+      .filter((m) => m && m.estado === "aprobada" && !m.enviado_buk)
+      .map((m) => ({ asistencia_id: m.id, sentido: m.sentido, fecha: m.fecha, hora: m.hora, jornada: m.jornada,
+        dni_colaborador: x.dni, obra_id: null }));
+    if (!marcas.length) return;
+    st.horasOcupado = true;
+    marcarOcupada(clave, true);
+    try {
+      const res = await enviarHorasABuk(marcas);
+      if (typeof showToast === "function") {
+        showToast(res.fallas.length ? `Buk todavía no la recibió: ${res.fallas.map((f) => f.error).join("; ")}` : `${x.nombre}: enviada a Buk.`,
+          res.fallas.length ? "warn" : "ok");
+      }
+    } finally {
+      st.horasOcupado = false;
+      await cargar({ vista: "horas", silencioso: true });
+    }
+  }
+
+  /* ---------- Corregir y aprobar ---------- */
+  /* ---------- G2. Ventana Corregir y aprobar (v2.16.0) ---------- */
+  const HC_MOTIVOS = [
+    "El biométrico no tenía señal",
+    "Llegó a tiempo pero marcó tarde",
+    "Marcó la salida tarde",
+    "Lo confirmó el gestor",
+    "Relevo o cambio de turno"
+  ];
+  // "4:30", "0430", "04.30", "4h30" -> "04:30" (24 horas); null si no se entiende
+  function parseHora(v){
+    const m = String(v || "").trim().match(/^(\d{1,2})\s*[:.hH]?\s*(\d{2})$/);
+    if (!m) return null;
+    const h = Number(m[1]);
+    const mi = Number(m[2]);
+    if (h > 23 || mi > 59) return null;
+    return `${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`;
+  }
+  // "YYYY-MM-DDTHH:MM" mas o menos minutos (cruza la medianoche)
+  function sumarMinTs(ts, min){
+    return new Date(Date.parse(`${ts}:00Z`) + min * 60000).toISOString().slice(0, 16);
+  }
+  function diaCorto(f){
+    try {
+      return new Date(`${f}T12:00:00Z`).toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+        .replace(/\./g, "");
+    } catch (_) {
+      return f;
+    }
+  }
+  // "04:45", o "04:45 del 9 dic" si es otro dia que el de referencia
+  function cuandoTs(ts, diaRef){
+    return ts.slice(0, 10) === diaRef ? ts.slice(11, 16) : `${ts.slice(11, 16)} del ${fechaCorta(ts.slice(0, 10))}`;
+  }
+  function minutosAntesTurno(){
+    return Number(st.horas && st.horas.minutos_antes) || 15;
+  }
+  // Lo mas temprano que puede quedar una entrada por aprobar, y por que (la base de datos revisa lo mismo).
+  function reglaEntrada(m){
+    if (!m) return null;
+    const real = marcaTs(m.fecha_marcada || m.fecha, m.hora_marcada || m.hora);
+    const ts = m.limite ? String(m.limite).slice(0, 16) : real;
+    let porque;
+    if (!m.programada || !m.programada.hora) {
+      porque = "no tiene turno programado, así que no antes de lo que marcó";
+    } else if (ts === real && minutosEntre(ts, marcaTs(m.programada.fecha || m.fecha, m.programada.hora)) > minutosAntesTurno()) {
+      porque = `es la hora a la que de verdad marcó (su turno es a las ${m.programada.hora})`;
+    } else {
+      porque = `${minutosAntesTurno()} min antes de su turno de las ${m.programada.hora}`;
+    }
+    return { ts, cuando: cuandoTs(ts, m.fecha), porque };
+  }
+  function limiteEntradaTxt(m){
+    const r = reglaEntrada(m);
+    return r ? `No puede quedar antes de las ${r.cuando}: ${r.porque}.` : "";
+  }
+  // Lo mas tarde que puede quedar una salida por aprobar: la hora a la que de verdad marco.
+  function topeSalida(m){
+    if (!m) return "";
+    if (m.tope) return String(m.tope).slice(0, 16);
+    return marcaTs(m.fecha_marcada || m.fecha, m.hora_marcada || m.hora);
+  }
+  function topeSalidaTxt(m){
+    const t = topeSalida(m);
+    return t ? `No puede quedar después de las ${cuandoTs(t, m.fecha)}: es la hora a la que de verdad marcó la salida.` : "";
+  }
+  // EL PISO (11-dic): lo más temprano que puede quedar una salida por aprobar = cuando de verdad terminó de trabajar.
+  //   - entregó el carro en el relevo y el GPS muestra a qué hora -> esa hora;
+  //   - último turno del bus (o disponible, con el bus con que marcó) -> cuando el bus llegó del último viaje;
+  //   - sin ese GPS -> el fin de su turno en la programación;
+  //   - sin turno en la programación con su cédula -> no hay piso (la nota sigue siendo obligatoria).
+  // Si eso fue a la hora en que marcó o después (marcó antes de entregar), la salida no se puede bajar ("fijo").
+  // La base de datos revisa lo mismo (afiliados_horas_piso_salida dentro de afiliados_aprobar_jornada).
+  // aviso: marcó la salida bastante después de terminar (relevo: lo mismo que la vista Relevos llama "después";
+  // último viaje o fin del turno: más de 45 min). Ahí la base puede bajarla, pero solo hasta el piso.
+  function pisoSalida(x){
+    const m = x && x.salida;
+    if (!m || !pendienteDe(m)) return null;
+    const c = carroDe(x.clave);
+    if (!c) return null;
+    const en = c.entrega || {};
+    let real = null;
+    let tipo = "";
+    if (en.tipo === "relevo" && en.estado === "entregado" && en.entrega) { real = en.entrega; tipo = "relevo"; }
+    else if ((!en.tipo || en.tipo === "fin") && carroFinViajes(c.viajes)) { real = carroFinViajes(c.viajes); tipo = "fin"; }
+    else if (c.turno && c.turno.hasta) { real = c.turno.hasta; tipo = "turno"; }
+    if (!real) return null;
+    real = String(real).slice(0, 16);
+    const tope = topeSalida(m);
+    const fijo = real >= tope;
+    const min = fijo ? 0 : minutosEntre(real, tope);
+    const aviso = !fijo && (tipo === "relevo" ? (en.salida ? en.salida === "despues" : min > 30) : min > CARRO_SALIDA_CUADRA);
+    return { ts: fijo ? tope : real, real, tipo, tope, fijo, min, aviso };
+  }
+  // "a esa hora ..." (las mismas palabras que la base de datos)
+  function pisoQue(p){
+    return p.tipo === "relevo" ? "entregó el carro en el relevo (GPS)"
+      : p.tipo === "fin" ? "el bus llegó del último viaje"
+      : "terminaba su turno (el GPS no muestra a qué hora entregó el carro)";
+  }
+  // "entregó el carro en el relevo a las 15:37 (GPS)"
+  function pisoFueTxt(p, fecha){
+    const h = cuandoTs(p.real, fecha);
+    return p.tipo === "relevo" ? `entregó el carro en el relevo a las ${h} (GPS)`
+      : p.tipo === "fin" ? `el bus llegó del último viaje a las ${h}`
+      : `su turno terminaba a las ${h} (el GPS no muestra a qué hora entregó el carro)`;
+  }
+  function pisoError(p, fecha){
+    return p.fijo
+      ? `Esta salida no se puede bajar: marcó a las ${cuandoTs(p.tope, fecha)} y ${pisoFueTxt(p, fecha)}. Apruébela como marcó.`
+      : `La salida no puede quedar antes de las ${cuandoTs(p.ts, fecha)}: a esa hora ${pisoQue(p)}.`;
+  }
+  // El aviso naranja de Corregir: marcó la salida mucho después de terminar.
+  function pisoAvisoHtml(p, fecha){
+    const h = cuandoTs(p.real, fecha);
+    const de = p.tipo === "relevo" ? `después de entregar el carro (${h})`
+      : p.tipo === "fin" ? `después de que el bus llegó del último viaje (${h})`
+      : `después del fin de su turno (${h}), y el GPS no muestra a qué hora entregó el carro`;
+    return `<b>Marcó la salida ${esc(minutosTxt(p.min))} ${esc(de)}.</b> `
+      + `Si se demoró en marcar, puede bajarla hasta las <b>${esc(cuandoTs(p.ts, fecha))}</b>, no menos: es lo que de verdad trabajó.`;
+  }
+  function reglaTxt(pre, m){
+    if (pre === "E") {
+      const r = reglaEntrada(m);
+      return r ? `Puede quedar desde las ${r.cuando}: ${r.porque}.` : "";
+    }
+    const t = topeSalida(m);
+    if (!t) return "";
+    const p = pisoSalida(st.horasItem);
+    if (p && p.fijo) return `Queda como marcó (${cuandoTs(t, m.fecha)}): ${pisoFueTxt(p, m.fecha)}, así que no se puede bajar.`;
+    if (p) return `Puede quedar desde las ${cuandoTs(p.ts, m.fecha)}, cuando ${pisoQue(p)}, hasta las ${cuandoTs(t, m.fecha)}, cuando marcó la salida.`;
+    const x = st.horasItem;
+    const sinCarro = x && st.horasCarro && String(x.clave) in st.horasCarro && !carroDe(x.clave);
+    return `Puede quedar hasta las ${cuandoTs(t, m.fecha)}: la hora a la que de verdad marcó la salida. Siempre después de la entrada.`
+      + (sinCarro ? " No hay turno ni GPS con qué saber cuándo terminó: bájela solo si está seguro." : "");
+  }
+  function hcMarca(pre){
+    const x = st.horasItem;
+    return x ? (pre === "E" ? x.entrada : x.salida) : null;
+  }
+  function hcValor(pre){
+    const f = el(`nbHoras${pre}Fecha`)?.value || "";
+    const t = parseHora(el(`nbHoras${pre}Hora`)?.value);
+    return f && t ? { f, t, ts: `${f}T${t}` } : null;
+  }
+  function hcPoner(pre, ts){
+    el(`nbHoras${pre}Fecha`).value = ts.slice(0, 10);
+    el(`nbHoras${pre}Hora`).value = ts.slice(11, 16);
+    errorCorregir("");
+    hcRevisar();
+  }
+  function hcMover(pre, min){
+    const m = hcMarca(pre);
+    if (!m || !pendienteDe(m)) return;
+    const v = hcValor(pre);
+    hcPoner(pre, sumarMinTs(v ? v.ts : marcaTs(m.fecha, m.hora), min));
+  }
+  // "Marcó 04:20 · mié 10 dic · turno 05:00 · llegó 40 min antes"
+  function hcMarcoHtml(pre, m){
+    const fin = pre === "S";
+    let prog = "";
+    if (m.programada && m.programada.hora) {
+      const min = Number(m.minutos);
+      let dif = "";
+      if (m.minutos != null && !isNaN(min)) {
+        if (!fin) dif = min < 0 ? ` · llegó ${minutosTxt(min)} antes` : min > 0 ? ` · llegó ${minutosTxt(min)} tarde` : " · llegó a la hora";
+        else dif = min < 0 ? ` · salió ${minutosTxt(min)} antes` : min > 0 ? ` · salió ${minutosTxt(min)} después` : " · salió a la hora";
+      }
+      prog = ` · ${fin ? "fin del turno" : "turno"} <b>${esc(m.programada.hora)}</b>${esc(dif)}`;
+    } else if (!fin) {
+      prog = " · sin turno programado";
+    }
+    return `Marcó <b class="nb-hc-real">${esc(hhmm(m.hora_marcada || m.hora))}</b> <span class="nb-mut">· ${esc(diaCorto(m.fecha_marcada || m.fecha))}${prog}</span>`;
+  }
+  // Atajos de un toque. Solo los que la regla deja.
+  function hcAtajos(pre, m, entTs){
+    const out = [];
+    const ahora = ahoraBogota();
+    const marco = marcaTs(m.fecha_marcada || m.fecha, m.hora_marcada || m.hora);
+    out.push({ txt: "Como marcó", ts: marco });
+    const p = m.programada && m.programada.hora ? marcaTs(m.programada.fecha || m.fecha, m.programada.hora) : null;
+    if (p && pre === "E") {
+      const lim = (reglaEntrada(m) || {}).ts || marco;
+      const antes = sumarMinTs(p, -minutosAntesTurno());
+      if (antes >= lim && antes <= ahora) out.push({ txt: `${minutosAntesTurno()} min antes del turno`, ts: antes });
+      if (p >= lim && p <= ahora) out.push({ txt: "Hora del turno", ts: p });
+    }
+    if (p && pre === "S" && p <= topeSalida(m) && p <= ahora && (!entTs || p > entTs)) out.push({ txt: "Fin del turno", ts: p });
+    out.push(...hcAtajosCarro(pre, m, entTs));   // "Entregó el carro", "Llegó del último viaje", "Salió al primer viaje"
+    const piso = pre === "S" ? pisoSalida(st.horasItem) : null;   // ninguno por debajo de cuando de verdad terminó
+    const vistos = new Set();
+    return out.filter((a) => (!piso || a.ts >= piso.ts) && !vistos.has(a.ts) && vistos.add(a.ts));
+  }
+  // Revisa lo escrito con las mismas reglas de la base de datos y pinta la ventana.
+  function hcRevisar(){
+    const x = st.horasItem;
+    if (!x) return null;
+    const ahora = ahoraBogota();
+    const r = { e: null, s: null, cambios: {}, errores: [], cambia: false, entTs: null, salTs: null };
+    const revisar = (pre, m) => {
+      const v = hcValor(pre);
+      const orig = marcaTs(m.fecha, m.hora);
+      const o = { pre, m, v, orig, cambia: false, error: "" };
+      if (!v) {
+        o.error = `Escriba la hora ${pre === "E" ? "de la entrada" : "de la salida"} en 24 horas, por ejemplo ${pre === "E" ? "04:45" : "13:05"}.`;
+        return o;
+      }
+      o.cambia = v.ts !== orig;
+      if (!o.cambia) return o;
+      if (v.ts > ahora) o.error = "No puede quedar en una hora que todavía no ha pasado.";
+      else if (Math.abs(minutosEntre(orig, v.ts)) > 16 * 60) o.error = "Esa corrección mueve la hora más de 16 h: revise el día.";
+      return o;
+    };
+    if (pendienteDe(x.entrada)) {
+      const o = revisar("E", x.entrada);
+      const regla = reglaEntrada(x.entrada);
+      if (o.v && o.cambia && !o.error && regla && o.v.ts < regla.ts) o.error = `La entrada no puede quedar antes de las ${regla.cuando}: ${regla.porque}.`;
+      if (o.v && o.cambia) { r.cambios.eFecha = o.v.f; r.cambios.eHora = o.v.t; }
+      r.e = o;
+      r.entTs = o.v ? o.v.ts : null;
+    } else if (x.entrada) {
+      r.entTs = marcaTs(x.entrada.fecha, x.entrada.hora);
+    }
+    if (pendienteDe(x.salida)) {
+      const o = revisar("S", x.salida);
+      const tope = topeSalida(x.salida);
+      if (o.v && o.cambia && !o.error && tope && o.v.ts > tope) {
+        o.error = `La salida no puede quedar después de las ${cuandoTs(tope, x.salida.fecha)}: es la hora a la que de verdad marcó la salida.`;
+      }
+      const piso = pisoSalida(x);
+      if (o.v && o.cambia && !o.error && piso && o.v.ts < piso.ts) o.error = pisoError(piso, x.salida.fecha);
+      if (o.v && !o.error && r.entTs && o.v.ts <= r.entTs) {
+        if (r.e && r.e.cambia && !o.cambia && !r.e.error) r.e.error = `La entrada tiene que quedar antes de su salida (${cuandoTs(o.v.ts, r.entTs.slice(0, 10))}).`;
+        else o.error = `La salida tiene que quedar después de la entrada (${cuandoTs(r.entTs, o.v.f)}).`;
+      }
+      if (o.v && !o.error && o.cambia && r.entTs && minutosEntre(r.entTs, o.v.ts) > 16 * 60) o.error = "Con esa hora la jornada pasa de 16 h y Buk no la acepta.";
+      if (o.v && o.cambia) { r.cambios.sFecha = o.v.f; r.cambios.sHora = o.v.t; }
+      r.s = o;
+      r.salTs = o.v ? o.v.ts : null;
+    } else if (x.salida) {
+      r.salTs = marcaTs(x.salida.fecha, x.salida.hora);
+      if (r.e && r.e.v && !r.e.error && r.e.v.ts >= r.salTs) r.e.error = `La entrada tiene que quedar antes de su salida (${cuandoTs(r.salTs, r.e.v.f)}).`;
+    }
+    [r.e, r.s].forEach((o) => { if (o && o.error) r.errores.push(o.error); });
+    r.cambia = !!(r.cambios.eHora || r.cambios.sHora);
+    hcPintar(r);
+    return r;
+  }
+  function hcPintar(r){
+    const x = st.horasItem;
+    [["E", r.e], ["S", r.s]].forEach(([pre, o]) => {
+      if (!o) return;
+      const caja = el(`nbHorasCaja${pre}`);
+      caja.classList.toggle("nb-hc-err", !!o.error);
+      caja.classList.toggle("nb-hc-cambia", !o.error && o.cambia);
+      const d = o.v && o.cambia ? minutosEntre(o.orig, o.v.ts) : 0;
+      el(`nbHoras${pre}Estado`).innerHTML = o.error
+        ? `<span class="nb-badge err">No se puede</span>`
+        : o.cambia
+          ? `<span class="nb-badge info">Corregida: ${d > 0 ? "+" : "−"}${esc(minutosTxt(d))}</span>`
+          : `<span class="nb-badge mut">Como marcó</span>`;
+      el(`nbHoras${pre}Dia`).textContent = o.v ? diaCorto(o.v.f) : "";
+      const info = el(`nbHoras${pre}Info`);
+      info.classList.toggle("err", !!o.error);
+      info.textContent = o.error || reglaTxt(pre, o.m);
+      el(`nbHoras${pre}Atajos`).innerHTML = hcAtajos(pre, o.m, pre === "S" ? r.entTs : null).map((a) => {
+        const on = !!(o.v && o.v.ts === a.ts);
+        return `<button type="button" class="nb-hc-chip${on ? " on" : ""}" data-h-atajo="${pre}" data-ts="${esc(a.ts)}" aria-pressed="${on}">`
+          + `${esc(a.txt)} <b>${esc(cuandoTs(a.ts, o.m.fecha))}</b></button>`;
+      }).join("");
+    });
+    const al = el("nbHorasSAlerta");
+    if (al) {
+      const p = r.s ? pisoSalida(x) : null;
+      al.innerHTML = p && p.aviso ? pisoAvisoHtml(p, x.salida.fecha) : "";
+      al.classList.toggle("hidden", !(p && p.aviso));
+    }
+    // Asi queda en Buk
+    const ref = (r.entTs || r.salTs || "").slice(0, 10);
+    const par = (tit, ts, extra, mal) => `<span class="nb-hc-res-par${mal ? " err" : ""}">${tit} <b>${ts ? esc(cuandoTs(ts, ref)) : "—"}</b>`
+      + `${mal ? " (no se puede)" : extra ? ` <span class="nb-mut">${extra}</span>` : ""}</span>`;
+    const eMal = !!(r.e && r.e.error);
+    const sMal = !!(r.s && r.s.error);
+    let html = `<span class="nb-hc-res-tit">Así queda en Buk</span>`
+      + par("Entrada", r.entTs, r.e ? "" : x.entrada ? "(ya está en Buk)" : "", eMal)
+      + par("Salida", r.salTs, x.salida ? "" : "(todavía no marca)", sMal);
+    if (!eMal && !sMal && r.entTs && r.salTs && r.salTs > r.entTs) {
+      const dur = minutosEntre(r.entTs, r.salTs);
+      html += `<span class="nb-hc-res-par${dur > 16 * 60 ? " err" : ""}">Jornada <b>${esc(minutosTxt(dur))}</b></span>`;
+    }
+    el("nbHorasResumen").innerHTML = html;
+    const pide = el("nbHorasNotaPide");
+    pide.textContent = r.cambia ? "(obligatorio: cambió una hora)" : "(solo si corrige una hora)";
+    pide.classList.toggle("nb-hc-pide", r.cambia);
+    el("nbHorasGuardar").textContent = r.cambia ? "Corregir y enviar a Buk" : "Aprobar sin cambios y enviar a Buk";
+  }
+  function hcCaja(pre, m, editable){
+    const caja = el(`nbHorasCaja${pre}`);
+    caja.classList.remove("nb-hc-err", "nb-hc-cambia");
+    if (!m) { caja.classList.add("hidden"); return; }
+    caja.classList.remove("hidden");
+    el(`nbHoras${pre}Foto`).innerHTML = m.foto ? fotoHtml(m.foto) : `<span class="nb-foto sin nb-foto-vacia"></span>`;
+    el(`nbHoras${pre}Marco`).innerHTML = hcMarcoHtml(pre, m);
+    const f = el(`nbHoras${pre}Fecha`);
+    const h = el(`nbHoras${pre}Hora`);
+    f.value = m.fecha;
+    h.value = hhmm(m.hora);
+    f.disabled = !editable;
+    h.disabled = !editable;
+    f.classList.add("hidden");
+    caja.querySelector("[data-h-dia]")?.classList.remove("hidden");
+    el(`nbHoras${pre}Editar`).classList.toggle("hidden", !editable);
+    const fija = el(`nbHoras${pre}Fija`);
+    fija.classList.toggle("hidden", editable);
+    fija.textContent = editable ? "" : m.estado === "directa"
+      ? `Quedó en ${hhmm(m.hora)} y ya se envió directo a Buk: no se cambia aquí.`
+      : `Ya está aprobada en ${hhmm(m.hora)}: no se cambia aquí.`;
+    el(`nbHoras${pre}Estado`).innerHTML = editable ? "" : estadoMarcaHtml(m);
+  }
+  function abrirCorregirHoras(clave){
+    const x = jornadaHoras(clave);
+    if (!x || !x.pendiente || !(st.horas && st.horas.puede_aprobar)) return;
+    st.horasItem = x;
+    const e = x.entrada;
+    const s = x.salida;
+    const pe = pendienteDe(e);
+    const bus = (e && e.bus) || (s && s.bus);
+    const jornada = (e && (e.jornada || e.fecha)) || (s && (s.jornada || s.fecha)) || "";
+    el("nbHorasSub").innerHTML = `<b>${esc(x.nombre || "Conductor")}</b> · ${esc(cedula(x.dni))}`
+      + `${bus ? ` · Bus <b>${esc(partirBus(bus).num || bus)}</b>` : ""}${jornada ? ` · jornada del ${esc(fechaLarga(jornada).replace(/^./, (c) => c.toLowerCase()))}` : ""}`;
+    const dijo = motivosHoras(x);
+    el("nbHorasDijo").innerHTML = dijo ? `<span class="nb-hc-dijo-tit">El conductor escribió</span>${dijo}` : "";
+    el("nbHorasDijo").classList.toggle("hidden", !dijo);
+    const car = el("nbHorasCarro");
+    if (car) {
+      car.dataset.car = String(x.clave);
+      const h = carroHtml(x);
+      car.innerHTML = h;
+      car.classList.toggle("hidden", !h);
+    }
+    hcCaja("E", e, pe);
+    hcCaja("S", s, pendienteDe(s));
+    el("nbHorasSinSalida").classList.toggle("hidden", !!s);
+    el("nbHorasMotivos").innerHTML = HC_MOTIVOS.map((t) => `<button type="button" class="nb-hc-chip" data-h-motivo="${esc(t)}">${esc(t)}</button>`).join("");
+    el("nbHorasNota").value = "";
+    el("nbHorasCuenta").textContent = "0/500";
+    errorCorregir("");
+    el("nbHorasGuardar").disabled = false;
+    el("nbHorasModal").classList.remove("hidden");
+    el("nbHorasModal").querySelector(".nb-hc-cuerpo")?.scrollTo(0, 0);
+    hcRevisar();
+    firmar([e && e.foto, s && s.foto].filter(Boolean)).then(pintarFotos).catch((err) => console.warn("[mi-base] fotos corregir:", err));
+    setTimeout(() => el(pe ? "nbHorasEHora" : "nbHorasSHora")?.focus(), 30);
+  }
+  function cerrarCorregirHoras(){
+    el("nbHorasModal")?.classList.add("hidden");
+    const car = el("nbHorasCarro");
+    if (car) car.dataset.car = "";
+    st.horasItem = null;
+  }
+  function errorCorregir(t){
+    const e = el("nbHorasError");
+    e.classList.remove("nb-hm-aviso");
+    e.textContent = t;
+  }
+  async function guardarCorregirHoras(){
+    const x = st.horasItem;
+    if (!x || st.horasOcupado) return;
+    const r = hcRevisar();
+    if (!r) return;
+    if (r.errores.length) {
+      const mal = [r.e, r.s].find((o) => o && o.error);
+      errorCorregir(r.errores[0]);
+      if (mal) el(`nbHoras${mal.pre}Hora`)?.focus();
+      return;
+    }
+    const nota = String(el("nbHorasNota").value || "").replace(/\s+/g, " ").trim();
+    if (r.cambia && nota.length < 5) {
+      el("nbHorasNota").focus();
+      return errorCorregir("Escriba por qué corrige la hora (mínimo 5 letras). Puede tocar uno de los motivos de arriba.");
+    }
+    const btn = el("nbHorasGuardar");
+    btn.disabled = true;
+    errorCorregir("");
+    st.horasOcupado = true;
+    try {
+      const res = await aprobarJornadaHoras(x, r.cambios, nota);
+      st.horasSel.delete(String(x.clave));
+      cerrarCorregirHoras();
+      if (typeof showToast === "function") {
+        showToast(`${x.nombre}: ${r.cambia ? "corregida, " : ""}${textoBuk(res)}`, res.fallas.length ? "warn" : "ok");
+      }
+      st.horasOcupado = false;
+      await cargar({ vista: "horas", silencioso: true });
+    } catch (err) {
+      st.horasOcupado = false;
+      errorCorregir(errorTexto(err));
+      btn.disabled = false;
+    }
+  }
+  function bindCorregirHoras(){
+    const modal = el("nbHorasModal");
+    if (!modal) return;
+    modal.addEventListener("click", (ev) => {
+      if (ev.target === modal) { cerrarCorregirHoras(); return; }
+      const paso = ev.target.closest("[data-h-paso]");
+      if (paso) { hcMover(paso.dataset.hPaso, Number(paso.dataset.min) || 0); return; }
+      const at = ev.target.closest("[data-h-atajo]");
+      if (at) { hcPoner(at.dataset.hAtajo, at.dataset.ts); return; }
+      const dia = ev.target.closest("[data-h-dia]");
+      if (dia) {
+        const f = el(`nbHoras${dia.dataset.hDia}Fecha`);
+        f.classList.remove("hidden");
+        dia.classList.add("hidden");
+        f.focus();
+        return;
+      }
+      const mo = ev.target.closest("[data-h-motivo]");
+      if (mo) {
+        const n = el("nbHorasNota");
+        const t = mo.dataset.hMotivo;
+        const cur = n.value.trim();
+        if (!cur.includes(t)) n.value = cur ? `${cur.replace(/[.;,\s]+$/, "")}; ${t}` : t;
+        n.dispatchEvent(new Event("input"));
+        n.focus();
+        return;
+      }
+      if (ev.target.closest("#nbHorasX")) cerrarCorregirHoras();
+    });
+    ["E", "S"].forEach((pre) => {
+      const h = el(`nbHoras${pre}Hora`);
+      h?.addEventListener("input", () => {
+        const v = h.value.replace(/[^\d:]/g, "");
+        const nuevo = /^\d{4}$/.test(v) ? `${v.slice(0, 2)}:${v.slice(2)}` : v;
+        if (nuevo !== h.value) h.value = nuevo;
+        errorCorregir("");
+        hcRevisar();
+      });
+      h?.addEventListener("blur", () => {
+        const t = parseHora(h.value);
+        if (t && t !== h.value) { h.value = t; hcRevisar(); }
+      });
+      h?.addEventListener("keydown", (ev) => {
+        if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
+        ev.preventDefault();
+        hcMover(pre, (ev.key === "ArrowUp" ? 1 : -1) * (ev.shiftKey ? 5 : 1));
+      });
+      el(`nbHoras${pre}Fecha`)?.addEventListener("change", () => { errorCorregir(""); hcRevisar(); });
+    });
+  }
+  function bindHoras(){
+    const caja = el("nbVistaHoras");
+    // "Paso a paso" del carro: que no se cierre solo cuando la lista se actualiza
+    [caja, el("nbHorasModal")].forEach((n) => n?.addEventListener("toggle", (ev) => {
+      const d = ev.target;
+      if (!d || !d.matches || !d.matches("[data-car-rec]")) return;
+      if (d.open) st.horasCarroAbiertos.add(d.dataset.carRec); else st.horasCarroAbiertos.delete(d.dataset.carRec);
+    }, true));
+    caja?.addEventListener("click", (ev) => {
+      const dd = ev.target.closest("[data-h-dia]");
+      if (dd) { if (dd.dataset.hDia !== st.fecha) irA(dd.dataset.hDia); return; }
+      const a = ev.target.closest("[data-h-aprobar]");
+      if (a) { aprobarUnaHoras(a.dataset.hAprobar); return; }
+      const c = ev.target.closest("[data-h-corregir]");
+      if (c) { abrirCorregirHoras(c.dataset.hCorregir); return; }
+      const r = ev.target.closest("[data-h-reenviar]");
+      if (r) { reenviarHoras(r.dataset.hReenviar); }
+    });
+    caja?.addEventListener("change", (ev) => {
+      const s = ev.target.closest("[data-h-sel]");
+      if (s) {
+        if (s.checked) st.horasSel.add(String(s.dataset.hSel));
+        else st.horasSel.delete(String(s.dataset.hSel));
+        const todas = el("nbHorasTodas");
+        if (todas && !s.checked) todas.checked = false;
+        actualizarBotonMarcadas();
+        return;
+      }
+      if (ev.target.id === "nbHorasTodas") {
+        const q = sinTildes(st.horasBuscar).trim();
+        ((st.horas && st.horas.jornadas) || []).filter((x) => x.pendiente && coincideHoras(x, q)).forEach((x) => {
+          if (ev.target.checked) st.horasSel.add(String(x.clave));
+          else st.horasSel.delete(String(x.clave));
+        });
+        pintarAprobarHoras();
+      }
+    });
+    el("nbHorasBuscar")?.addEventListener("input", (ev) => { st.horasBuscar = ev.target.value || ""; pintarAprobarHoras(); });
+    el("nbHorasAprobarMarcadas")?.addEventListener("click", aprobarMarcadasHoras);
+    el("nbHorasCancelar")?.addEventListener("click", cerrarCorregirHoras);
+    el("nbHorasGuardar")?.addEventListener("click", guardarCorregirHoras);
+    bindCorregirHoras();
+    el("nbHorasNota")?.addEventListener("input", (ev) => {
+      el("nbHorasCuenta").textContent = `${ev.target.value.length}/500`;
+      if (!el("nbHorasError").classList.contains("nb-hm-aviso")) el("nbHorasError").textContent = "";
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !el("nbHorasModal")?.classList.contains("hidden")) cerrarCorregirHoras();
+    });
+    el("btnLogout")?.addEventListener("click", cerrarCorregirHoras);
   }
 
   function bind(){
@@ -13616,6 +15382,8 @@ function bindWindowEvents(){
       const b = ev.target.closest(".nb-vista");
       if (b) cambiarVista(b.dataset.vista);
     });
+    bindHoras();   // v2.16.0
+    bindEstadisticas();   // v2.16.0
     el("nbActualizar")?.addEventListener("click", () => cargar());
     el("nbFecha")?.addEventListener("change", (ev) => irA(ev.target.value));
     el("nbAnterior")?.addEventListener("click", () => irA(masDias(st.fecha || hoy(), -1)));
@@ -13777,14 +15545,15 @@ function bindWindowEvents(){
       const v = st.vista;
       if (!QUE[v]) return false;
       if (!tabActiva() || document.visibilityState !== "visible" || st.cargando[v]) return false;
-      if (QUE[v].conFecha && st.fecha !== hoy()) return false;
+      if (QUE[v].conFecha && st.fecha !== hoy() && v !== "horas") return false;
       if (!el("nbRevModal")?.classList.contains("hidden")) return false;   // no repintar mientras escribe
+      if (!el("nbHorasModal")?.classList.contains("hidden") || st.horasOcupado) return false;   // v2.16.0
       return Date.now() - st.cargadoEn[v] >= CADA_MS[v] - 1000;
     };
     setInterval(() => { if (tocaActualizar()) cargar({ silencioso: true }); }, 10 * 1000);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible" && tabActiva() && !st.cargando[st.vista]
-          && QUE[st.vista] && (!QUE[st.vista].conFecha || st.fecha === hoy())
+          && QUE[st.vista] && (!QUE[st.vista].conFecha || st.fecha === hoy() || st.vista === "horas")
           && el("nbRevModal")?.classList.contains("hidden")) {
         cargar({ silencioso: true });
       }

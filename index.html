@@ -13,7 +13,7 @@
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-<link rel="stylesheet" href="css/styles.css?v=2.15.0">
+<link rel="stylesheet" href="css/styles.css?v=2.16.0">
 </head>
 <body>
 
@@ -327,11 +327,15 @@
           </div>
           <div class="nb-vistas" id="nbVistas" role="tablist" aria-label="Qué ver de la base">
             <button type="button" class="nb-vista activa" data-vista="novedades" role="tab" aria-selected="true">Novedades <span class="nb-vista-n" id="nbNumRevisar"></span></button>
+            <!-- v2.16.0: solo para las bases que aprueban las horas (Base 3); se muestra cuando la base de datos lo dice -->
+            <button type="button" class="nb-vista hidden" id="nbVistaBtnHoras" data-vista="horas" role="tab" aria-selected="false">Aprobar horas <span class="nb-vista-n" id="nbNumHoras"></span></button>
             <button type="button" class="nb-vista" data-vista="viajes" role="tab" aria-selected="false">Viaje a viaje</button>
             <button type="button" class="nb-vista" data-vista="relevos" role="tab" aria-selected="false">Relevos <span class="nb-vista-n" id="nbNumRelevos"></span></button>
             <button type="button" class="nb-vista" data-vista="fila" role="tab" aria-selected="false">Enturnamiento <span class="nb-vivo">en vivo</span></button>
             <button type="button" class="nb-vista" data-vista="cambios" role="tab" aria-selected="false">Cambios <span class="nb-vista-n nb-vista-n-info" id="nbNumCambios"></span></button>
             <button type="button" class="nb-vista" data-vista="conductores" role="tab" aria-selected="false">Historial de conductores</button>
+            <!-- v2.16.0: quién llega tarde, quién trabaja sin marcar entrada y quién recoge el carro sin trabajar -->
+            <button type="button" class="nb-vista" data-vista="estadisticas" role="tab" aria-selected="false">Estadísticas</button>
             <span class="nb-vistas-sep" aria-hidden="true"></span>
             <button type="button" class="nb-vista" data-vista="despachos" role="tab" aria-selected="false">Despachos en vivo</button>
             <button type="button" class="nb-vista" data-vista="visor" role="tab" aria-selected="false">Visor Excel</button>
@@ -340,6 +344,29 @@
           <!-- v2.11.0: aquí se pasan #tab-despachos-realizados y #tab-visor para las cuentas que ven Mi base -->
           <div id="nbVistaDespachos" class="nb-vista-cuerpo nb-externa hidden"></div>
           <div id="nbVistaVisor" class="nb-vista-cuerpo nb-externa hidden"></div>
+
+          <!-- v2.16.0: Aprobar horas. Las entradas y salidas de los conductores de la base no van a Buk hasta que la base las aprueba. -->
+          <div id="nbVistaHoras" class="nb-vista-cuerpo hidden">
+            <div class="nb-ayuda nb-ayuda-sola" id="nbHorasAyuda"></div>
+            <section class="nb-seccion nb-seccion-revisar" id="nbSecHoras" aria-labelledby="nbHH1">
+              <div class="nb-seccion-cabeza">
+                <h4 id="nbHH1"><span class="nb-num nb-num-revisar">1</span> Por aprobar<span id="nbHorasFechaTit"></span> <span class="nb-cuenta" id="nbCuentaHoras"></span></h4>
+                <div class="nb-filtros">
+                  <input id="nbHorasBuscar" type="search" placeholder="Buscar nombre, cédula o bus" aria-label="Buscar nombre, cédula o bus" />
+                  <label class="nb-hm-todas"><input type="checkbox" id="nbHorasTodas" /> Marcar todas</label>
+                  <button type="button" class="btn btn-primary" id="nbHorasAprobarMarcadas" disabled>Aprobar marcadas</button>
+                </div>
+              </div>
+              <div id="nbHorasDias" class="nb-hm-dias hidden" role="group" aria-label="Días con horas por aprobar"></div>
+              <div id="nbHorasPendientes"></div>
+            </section>
+            <section class="nb-seccion" id="nbSecHorasDia" aria-labelledby="nbHH2">
+              <div class="nb-seccion-cabeza">
+                <h4 id="nbHH2"><span class="nb-num">2</span> Aprobadas del día y las que no llegaron a Buk <span class="nb-cuenta" id="nbCuentaHorasDia"></span></h4>
+              </div>
+              <div id="nbHorasDia"></div>
+            </section>
+          </div>
 
           <div id="nbVistaNovedades" class="nb-vista-cuerpo">
             <div class="nb-resumen" id="nbResumen"></div>
@@ -504,6 +531,51 @@
                 <div class="nb-ayuda">Todos los conductores que han trabajado en su base (según la programación) y los que la hoja de conductores tiene en su base, con su estado en el <b>ERP de Combuses</b>: activo, retirado (y desde cuándo) o no está creado. Solo los <b>activos</b> salen en la lista para programar. Si alguno que sale retirado sí está trabajando, pida a Gestión Humana que lo active en el ERP: aparece en la siguiente carga.</div>
               </div>
               <div id="nbConductores"></div>
+            </section>
+          </div>
+
+          <!-- v2.16.0: Estadísticas de la base, por conductor y por día (afiliados_estadisticas_base). Solo lee. -->
+          <div id="nbVistaEstadisticas" class="nb-vista-cuerpo hidden">
+            <div class="nb-barra" role="group" aria-label="Periodo de las estadísticas">
+              <div class="nb-chips" id="nbEstPeriodo" role="group" aria-label="Qué periodo ver">
+                <button type="button" class="nb-chip" data-dias="7">Última semana</button>
+                <button type="button" class="nb-chip" data-dias="15">Últimos 15 días</button>
+                <button type="button" class="nb-chip activo" data-dias="30">Últimos 30 días</button>
+                <button type="button" class="nb-chip" data-dias="60">Últimos 60 días</button>
+              </div>
+              <div class="nb-filtros">
+                <input id="nbEstBuscar" type="search" placeholder="Buscar conductor o bus" aria-label="Buscar conductor o bus" />
+              </div>
+            </div>
+            <div class="nb-resumen-grupos" id="nbEstResumen"></div>
+            <section class="nb-seccion" aria-labelledby="nbHEstDias">
+              <div class="nb-seccion-cabeza">
+                <h4 id="nbHEstDias">Día por día</h4>
+                <div class="nb-ayuda">Cada barra es un día. Pase el mouse o toque un día para ver sus números.</div>
+              </div>
+              <div id="nbEstDias"></div>
+            </section>
+            <section class="nb-seccion" aria-labelledby="nbHEst">
+              <div class="nb-seccion-cabeza">
+                <h4 id="nbHEst">Por conductor <span class="nb-cuenta" id="nbCuentaEst"></span></h4>
+                <div class="nb-chips" id="nbEstChips" role="group" aria-label="Qué conductores ver">
+                  <button type="button" class="nb-chip activo" data-e="">Todos</button>
+                  <button type="button" class="nb-chip" data-e="tarde">Llegó tarde</button>
+                  <button type="button" class="nb-chip" data-e="sin_marca">Trabajó sin marcar entrada</button>
+                  <button type="button" class="nb-chip" data-e="sin_viajes">Mucho rato sin viajes</button>
+                  <button type="button" class="nb-chip" data-e="sin_gps">Sin GPS para saber</button>
+                </div>
+                <details class="nb-est-reglas">
+                  <summary>¿Cómo se cuenta cada cosa?</summary>
+                  <ul>
+                    <li><b>Llegó tarde:</b> marcó la entrada más de 15 minutos después de su hora programada (lo mismo que "Llegó tarde" en Novedades). Aparte salen las de 1 a 15 minutos. Se usa la hora que de verdad marcó, aunque después la hayan corregido.</li>
+                    <li><b>Trabajó sin marcar entrada:</b> tenía turno con bus, no marcó entrada y su bus hizo viajes en su turno. No cuenta si otro conductor marcó entrada con ese bus (lo reemplazó) ni los turnos DISPONIBLE.</li>
+                    <li><b>Mucho rato sin viajes:</b> marcó la entrada y su bus pasó <b>más de 1 hora por fuera de los puntos</b> sin hacer viajes antes del primero (según el GPS). El rato en la <b>fila</b> del Aeropuerto, Almacentro, Exposiciones, Nutibara o Terminal Norte <b>no cuenta</b>: es trabajo. Se cuenta desde 15 minutos antes de su hora (o desde que llegó el bus, si venía en un viaje). También sale si marcó la entrada y su bus no hizo <b>ningún viaje</b> en todo el turno.</li>
+                    <li><b>Sin GPS para saber:</b> pasó más de 1 hora sin viajes, pero no hay GPS de ese rato para saber si estaba en la fila. No se cuenta como falta: revíselo usted. El GPS se guarda solo unas horas alrededor del relevo de cada bus (casi nunca de madrugada) y desde el 17 de noviembre.</li>
+                  </ul>
+                </details>
+              </div>
+              <div id="nbEst"></div>
             </section>
           </div>
 
@@ -860,6 +932,81 @@
   </div>
 </div>
 
+<!-- v2.16.0: corregir y aprobar las horas de una jornada (Mi base > Aprobar horas) -->
+<div id="nbHorasModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="nbHorasTitulo">
+  <div class="modal-card nb-rev-card nb-hc">
+    <div class="nb-hc-cabeza">
+      <div class="nb-hc-quien">
+        <h3 id="nbHorasTitulo" class="modal-title">Corregir y aprobar</h3>
+        <div id="nbHorasSub" class="modal-sub"></div>
+      </div>
+      <button type="button" class="nb-hc-cerrar" id="nbHorasX" aria-label="Cerrar sin aprobar">&times;</button>
+    </div>
+    <div class="nb-hc-cuerpo">
+      <div id="nbHorasDijo" class="nb-hc-dijo hidden"></div>
+      <div id="nbHorasCarro" class="nb-car nb-car-modal hidden" data-car="" aria-live="polite"></div>
+      <section class="nb-hc-caja" id="nbHorasCajaE" aria-labelledby="nbHorasETit">
+        <div class="nb-hc-top">
+          <span class="nb-hc-foto" id="nbHorasEFoto"></span>
+          <div class="nb-hc-que"><h4 id="nbHorasETit">Entrada</h4><div class="nb-hc-marco" id="nbHorasEMarco"></div></div>
+          <span class="nb-hc-estado" id="nbHorasEEstado"></span>
+        </div>
+        <div class="nb-hc-fija hidden" id="nbHorasEFija"></div>
+        <div class="nb-hc-editar" id="nbHorasEEditar">
+          <div class="nb-hc-hora">
+            <span class="nb-hc-etq">Hora para Buk</span>
+            <button type="button" class="nb-hc-paso" data-h-paso="E" data-min="-5" aria-label="Entrada 5 minutos antes">&minus;5</button>
+            <input id="nbHorasEHora" type="text" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false" placeholder="HH:MM" aria-label="Hora de la entrada (24 horas)" />
+            <button type="button" class="nb-hc-paso" data-h-paso="E" data-min="5" aria-label="Entrada 5 minutos después">+5</button>
+            <span class="nb-hc-dia"><span id="nbHorasEDia"></span>
+              <button type="button" class="nb-hc-link" data-h-dia="E">cambiar día</button>
+              <input id="nbHorasEFecha" type="date" class="hidden" aria-label="Día de la entrada" /></span>
+          </div>
+          <div class="nb-hc-atajos" id="nbHorasEAtajos"></div>
+          <div class="nb-hc-regla" id="nbHorasEInfo" aria-live="polite"></div>
+        </div>
+      </section>
+      <section class="nb-hc-caja" id="nbHorasCajaS" aria-labelledby="nbHorasSTit">
+        <div class="nb-hc-top">
+          <span class="nb-hc-foto" id="nbHorasSFoto"></span>
+          <div class="nb-hc-que"><h4 id="nbHorasSTit">Salida</h4><div class="nb-hc-marco" id="nbHorasSMarco"></div></div>
+          <span class="nb-hc-estado" id="nbHorasSEstado"></span>
+        </div>
+        <div class="nb-hc-fija hidden" id="nbHorasSFija"></div>
+        <div class="nb-hc-editar" id="nbHorasSEditar">
+          <div class="nb-hc-alerta hidden" id="nbHorasSAlerta" role="note"></div>
+          <div class="nb-hc-hora">
+            <span class="nb-hc-etq">Hora para Buk</span>
+            <button type="button" class="nb-hc-paso" data-h-paso="S" data-min="-5" aria-label="Salida 5 minutos antes">&minus;5</button>
+            <input id="nbHorasSHora" type="text" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false" placeholder="HH:MM" aria-label="Hora de la salida (24 horas)" />
+            <button type="button" class="nb-hc-paso" data-h-paso="S" data-min="5" aria-label="Salida 5 minutos después">+5</button>
+            <span class="nb-hc-dia"><span id="nbHorasSDia"></span>
+              <button type="button" class="nb-hc-link" data-h-dia="S">cambiar día</button>
+              <input id="nbHorasSFecha" type="date" class="hidden" aria-label="Día de la salida" /></span>
+          </div>
+          <div class="nb-hc-atajos" id="nbHorasSAtajos"></div>
+          <div class="nb-hc-regla" id="nbHorasSInfo" aria-live="polite"></div>
+        </div>
+      </section>
+      <div class="nb-hc-sinsalida hidden" id="nbHorasSinSalida">Todavía no ha marcado la salida: se aprueba solo la entrada. La salida se aprueba cuando la marque.</div>
+      <div class="nb-hc-resumen" id="nbHorasResumen"></div>
+      <div class="nb-hc-nota">
+        <label for="nbHorasNota" class="nb-rev-label">¿Por qué se corrige? <span class="nb-mut" id="nbHorasNotaPide"></span></label>
+        <div class="nb-hc-motivos" id="nbHorasMotivos"></div>
+        <textarea id="nbHorasNota" rows="2" maxlength="500" placeholder="Escriba qué pasó: a qué hora llegó o salió de verdad y quién lo confirmó"></textarea>
+        <div class="nb-rev-pie"><span id="nbHorasError" class="nb-rev-error" role="alert"></span><span id="nbHorasCuenta">0/500</span></div>
+      </div>
+    </div>
+    <div class="nb-hc-pie">
+      <div class="nb-rev-plazo">Al aprobar se envía a Buk y ya no se puede cambiar.</div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="nbHorasCancelar" type="button">Cancelar</button>
+        <button class="btn btn-primary" id="nbHorasGuardar" type="button">Aprobar sin cambios y enviar a Buk</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- v2.11.0: detalle de una marca en Mi base (fotos de entrada y salida) -->
 <div id="nbModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="nbModalTitulo">
   <div class="modal-card nb-modal-card">
@@ -946,9 +1093,9 @@
   </div>
 </div>
 
-<script src="js/functions.js?v=2.15.0"></script>
-<script src="js/main.js?v=2.15.0"></script>
-<script src="js/pwa.js?v=2.15.0"></script>
+<script src="js/functions.js?v=2.16.0"></script>
+<script src="js/main.js?v=2.16.0"></script>
+<script src="js/pwa.js?v=2.16.0"></script>
 </body>
 </html>
 

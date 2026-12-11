@@ -1,7 +1,7 @@
 {
-  "version": "2.15.0",
-  "minVersion": "2.15.0",
-  "buildDate": "2026-11-30",
+  "version": "2.16.0",
+  "minVersion": "2.16.0",
+  "buildDate": "2026-12-11",
   "channel": "stable",
-  "notes": "Mi base · Por revisar: la base ahora elige Autorizo o No autorizo en cada novedad del biométrico, con plazo hasta las 12 m del día siguiente. Lo que no autorice o no revise a tiempo pasa a contabilidad, que lo corrige y da el OK; la base ve ese OK. Nueva página de contabilidad."
+  "notes": "Mi base · Aprobar horas (Base 3): la base revisa, corrige con nota y aprueba las entradas y salidas de sus conductores antes de que lleguen a Buk (se prende aparte). Cada jornada muestra el carro (turno, relevo, viajes y GPS) y lo que dice la base; la salida no puede quedar antes de cuando el conductor de verdad terminó. Nuevo: Estadísticas de la base."
 }

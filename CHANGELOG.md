@@ -18,6 +18,47 @@ Convencion de version:
 
 ---
 
+## [2.16.0] - 2026-12-11
+
+### Agregado
+- **Mi base · Aprobar horas (Base 3).** Las entradas y salidas que el biométrico registra a los conductores de la Base 3 ya **no van directo a Buk**: quedan **por aprobar** y la base las revisa aquí.
+  - **Aprobar:** la base revisa la hora y toca **Aprobar** (una jornada) o marca varias y toca **Aprobar marcadas**. Al aprobar se envía a Buk (primero la entrada y después la salida) y ya no se puede cambiar.
+  - **Corregir:** si hace falta, la base cambia la hora de la entrada o de la salida y escribe por qué (mínimo 5 letras). Queda guardada la hora que de verdad marcó el conductor.
+    - La ventana muestra lo que escribió el conductor, la foto de cada marca, lo que marcó, su turno y cuánto llegó antes o tarde.
+    - Hora en 24 horas con botones −5 / +5 min (y flechas ↑ ↓) y atajos de un toque: «Como marcó», «15 min antes del turno», «Hora del turno», «Fin del turno».
+    - Revisa las reglas mientras se escribe: la caja se pone azul («Corregida: +40 min») o roja («No se puede», con el porqué).
+    - «Así queda en Buk» muestra la entrada, la salida y las horas de la jornada antes de aprobar. Motivos de un toque para la nota.
+    - En el celular ocupa toda la pantalla y los botones quedan siempre abajo.
+  - **Regla de los 15 minutos:** la entrada no puede quedar más de 15 min antes de la hora del turno (turno 05:00 → nunca antes de las 04:45), salvo que el conductor de verdad haya llegado antes: entonces no puede quedar antes de la hora a la que marcó. Sin turno programado, no puede quedar antes de la hora a la que marcó. La base de datos lo revisa aunque se salte la pantalla.
+  - **La salida no puede quedar después de la hora en que el conductor de verdad marcó la salida** (marcó 13:05 → se puede bajar a 13:00, nunca subir a 13:20).
+  - Otras reglas: la salida después de la entrada, la jornada no puede pasar de 16 h, no se puede poner una hora que todavía no ha pasado, y la salida se aprueba después de su entrada.
+  - Si Buk no la recibe, queda como **Aprobada · Buk no la recibió** con el botón **Enviar a Buk otra vez**.
+  - Solo la cuenta de la base aprueba; el administrador la ve sin botones. El botón **Aprobar horas** aparece solo para las bases que la base de datos tiene activas (por ahora la Base 3) y muestra cuántas jornadas faltan.
+  - **Se prende aparte.** La migración del biométrico deja la Base 3 **apagada** (nada cambia al correrla); se prende con `prender_aprobacion_base3.sql` y se apaga con `apagar_aprobacion_base3.sql` (están en el biométrico). Si se apaga, lo que ya esperaba se sigue viendo y aprobando aquí.
+  - Necesita en la base de datos `supabase/migrations/20261210150000_aprobar_horas_mi_base.sql` (y antes la del biométrico `20261210150000_aprobacion_horas_base.sql`). Sin ellas, el botón no aparece y todo sigue como antes.
+- **Mi base · Estadísticas** (todas las bases). Por conductor y por día, de la última semana, 15, 30 o 60 días (siempre hasta ayer):
+  - **Llegó tarde:** marcó la entrada más de 15 min después de su hora (lo mismo que «Llegó tarde» en Novedades); aparte, las de 1 a 15 min. Usa la hora que de verdad marcó, aunque la hayan corregido.
+  - **Trabajó sin marcar entrada:** tenía turno con bus, no marcó entrada y su bus hizo viajes en su turno (no cuenta si otro conductor marcó con ese bus, ni los DISPONIBLE).
+  - **Mucho rato sin viajes:** marcó la entrada y su bus pasó más de 1 h por fuera de los puntos sin viajes (el rato en la fila de un punto no cuenta), o el bus no hizo ningún viaje en su turno. Sin GPS de ese rato sale aparte como «Sin GPS para saber» (no es falta).
+  - Cuadros que filtran la lista, «Día por día» (una fila de barras por cada cosa, misma escala, con los números del día al pasar el mouse o tocar), lista por conductor con sus casos y dónde estuvo el bus. Buscar por conductor o bus. Funciona en el celular.
+  - Los buses 709, 733, 723 y 751 antes del 3-dic-2026 (tenían los viajes cruzados en el sistema) solo cuentan para «Llegó tarde».
+  - Necesita `supabase/migrations/20261210180000_estadisticas_mi_base.sql` (solo lee; se quita con `quitar_estadisticas_mi_base.sql`). Sin ella, la pestaña dice que todavía no está activa.
+- **Mi base · Aprobar horas · La salida tiene piso.** Al corregir, la salida **no puede quedar antes de cuando el conductor de verdad terminó**: cuando **entregó el carro en el relevo** (GPS, la misma regla de Relevos); si es el **último turno del bus**, cuando **el bus llegó del último viaje**; si el GPS no lo muestra, el **fin de su turno**. Si marcó la salida antes de eso, **no se puede bajar** (se aprueba como marcó). Sin turno en la programación no hay piso (la nota sigue siendo obligatoria).
+  - Si marcó la salida bastante después de terminar (relevo: lo que Relevos llama «después»; último viaje o fin del turno: más de 45 min), la ventana Corregir lo **avisa en naranja** («Marcó la salida 3 h 32 min después de entregar el carro (11:48). Puede bajarla hasta las 11:48, no menos») y la tarjeta lo dice en «El carro».
+  - La regla de abajo de la hora dice desde y hasta dónde puede quedar, los atajos no bajan del piso y la base de datos revisa lo mismo (`afiliados_horas_piso_salida`, dentro de `afiliados_aprobar_jornada`).
+- **Mi base · Aprobar horas · Lo que dice la base.** En la caja «El carro» de cada jornada (y en Corregir) sale lo que la misma base escribió: **Turnos del día** del bus que manejó (turno 1 y turno 2, con quién y a qué hora; «él» resaltado), su **estado en Estados del personal** ese día (Disponible en azul; Descanso, Incapacitado, Permiso… en rojo: «la base lo tenía en Descanso este día, y marcó»), si **manejó un bus que no era el suyo** y dónde estaba programado, y lo que **ya revisó en Novedades** (Autorizó / No autorizó y la nota). Si el carro no encontró relevo pero en Turnos del día otro tenía el turno anterior, dice quién traía el carro. A los disponibles (turno sin bus) se les comparan los viajes del bus con que marcaron. Lo trae afiliados_horas_lo_de_la_base (solo lee), pedida junto con el carro; sin ella la caja se ve como antes.
+- **Mi base · Aprobar horas por día.** La fecha de arriba manda: «Por aprobar» muestra solo las jornadas de ese día (el día de la entrada) y su título lo dice. Si hay horas por aprobar de otros días, sale una fila «Días con horas por aprobar» (por ejemplo «mar 8 de dic · 20») para saltar con un toque; las flechas y el calendario hacen lo mismo. Al cambiar de día se desmarcan las del otro día (Aprobar marcadas solo aprueba lo que se ve), el carro se pide solo de las jornadas del día, y la lista se actualiza sola en cualquier día. El número del botón sigue siendo el total.
+- **Mi base · Aprobar horas · El carro.** Cada jornada (y la ventana Corregir) muestra, junto a las marcas, lo que hizo el carro, en orden:
+  - **Su turno** (bus, turno 1 o 2, de qué hora a qué hora y el puesto).
+  - **Recibió el carro:** en el relevo, a qué hora llegó el bus al punto según el GPS y quién se lo entregó (la misma regla de la vista Relevos); si es el primer turno del bus, cuándo salió al primer viaje, o cuándo llegó el carro si lo traía otro sin relevo programado.
+  - **Viajes** que hizo el bus mientras lo tuvo, cuántos después del fin del turno, y **cómo lo entregó:** en el relevo (hora del GPS y a quién) o, si es el último turno del bus, cuándo llegó del último viaje.
+  - **¿Cuadra?** Una línea para la entrada y otra para la salida: verde si cuadra con el carro, amarilla o roja si no (por ejemplo «marcó a las 16:10, 1 h 20 min después de entregar el carro»). La salida del último turno cuadra hasta 45 min después de que el bus llegó del último viaje.
+  - «Paso a paso»: el GPS en los puntos, las marcas, el turno y los viajes en orden de hora.
+  - En Corregir, atajos nuevos que respetan las mismas reglas: «Entregó el carro», «Llegó del último viaje» y «Salió al primer viaje».
+  - Necesita `supabase/migrations/20261210210000_horas_carro_mi_base.sql` (solo lee; se quita con `quitar_horas_carro_mi_base.sql`). Sin ella, las jornadas se ven como antes.
+
+---
+
 ## [2.15.0] - 2026-11-30
 
 ### Agregado
