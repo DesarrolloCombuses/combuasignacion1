@@ -14262,9 +14262,19 @@ function bindWindowEvents(){
     }
     return null;
   }
+  // ¿Todavía tiene el carro? (v2.16.3) El rato de los viajes ("hasta", o el fin del turno) no ha terminado.
+  // Las horas del carro vienen en hora de Colombia sin zona ("2026-12-11T15:50").
+  function carroEnCurso(c){
+    const fin = (c.viajes && c.viajes.hasta) || (c.turno && c.turno.hasta);
+    const ms = fin ? Date.parse(String(fin).slice(0, 16) + ":00-05:00") : NaN;
+    return !isNaN(ms) && Date.now() < ms;
+  }
+  // Sin viajes todavía: mientras tiene el carro no es una falla (los viajes salen unos minutos después del despacho).
+  const SIN_VIAJES_AUN = "<b>Todavía sin viajes</b> · salen aquí unos minutos después de que despachan el bus";
   function carroViajes(c, H){
     const v = c.viajes;
     if (!v) return null;
+    if (!v.n && carroEnCurso(c)) return { h: "—", cls: "nb-car-sin", fuente: "Viajes", txt: SIN_VIAJES_AUN };
     if (!v.n) return { h: "—", cls: "nb-car-mal", fuente: "Viajes", txt: "<b>Ningún viaje</b> mientras tuvo el carro" };
     const fin = carroFinViajes(v);
     const extra = v.despues_fin ? ` · <b>${esc(plural(v.despues_fin, "viaje", "viajes"))} después del fin del turno</b> (${H(c.turno.hasta)})` : "";
@@ -14424,7 +14434,9 @@ function bindWindowEvents(){
       const paso = v.n
         ? { h: `${horaCol(v.primero, t.fecha)} → ${horaCol(fin || v.ultimo, t.fecha)}`, fuente: "Viajes",
             txt: `<b>${esc(plural(v.n, "viaje", "viajes"))}</b> del bus ${esc(c.bus_marca)} entre su entrada y su salida${fin && v.ultimo_a ? ` · el último llegó ${esc(alLugar(v.ultimo_a))}` : ""}` }
-        : { h: "—", cls: "nb-car-mal", fuente: "Viajes", txt: `<b>Ningún viaje</b> del bus ${esc(c.bus_marca)} entre su entrada y su salida` };
+        : carroEnCurso(c)
+          ? { h: "—", cls: "nb-car-sin", fuente: "Viajes", txt: `${SIN_VIAJES_AUN} ${esc(c.bus_marca)}` }
+          : { h: "—", cls: "nb-car-mal", fuente: "Viajes", txt: `<b>Ningún viaje</b> del bus ${esc(c.bus_marca)} entre su entrada y su salida` };
       const ver = verConPiso([["Entrada", carroVerEntrada(Object.assign({}, c, { recibe: { tipo: "inicio" } }), j, H)],
                    ["Salida", carroVerSalida(Object.assign({}, c, { entrega: { tipo: "fin" } }), j, H)]].filter((x) => x[1]), j, H);
       return cab + prog

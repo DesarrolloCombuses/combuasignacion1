@@ -1,7 +1,7 @@
 {
-  "version": "2.16.2",
+  "version": "2.16.3",
   "minVersion": "2.16.1",
   "buildDate": "2026-12-11",
   "channel": "stable",
-  "notes": "Aprobar horas: lo aprobado entre las 7 pm y la medianoche ya sale con su fecha correcta en «Aprobada el …» (antes salía con el día siguiente)."
+  "notes": "Aprobar horas: mientras el conductor todavía tiene el carro y no hay viajes, sale «Todavía sin viajes» en gris en vez de «Ningún viaje» en rojo."
 }

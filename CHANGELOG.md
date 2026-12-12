@@ -18,6 +18,13 @@ Convencion de version:
 
 ---
 
+## [2.16.3] - 2026-12-11
+
+### Cambiado
+- Aprobar horas > El carro: si el conductor todavía tiene el carro (su turno o el rato del carro no ha terminado) y aún no hay viajes, ya no sale «Ningún viaje» en rojo, sino «Todavía sin viajes · salen aquí unos minutos después de que despachan el bus» en gris. Pasaba en las entradas de la madrugada que la base aprueba temprano, antes del primer despacho del bus (caso del bus 720 el 11-dic: marcó a las 5:16 y el primer despacho fue a las 8:46). Cuando ya entregó el carro y no hubo viajes, sigue saliendo en rojo como antes.
+- Igual para el turno sin bus (disponible) que marcó con un bus.
+- Actualización normal (sin SQL).
+
 ## [2.16.2] - 2026-12-11
 
 ### Corregido
