@@ -18,6 +18,15 @@ Convencion de version:
 
 ---
 
+## [2.17.0] - 2026-12-12
+
+### Agregado
+- **Aprobar horas > Corregir: la línea de la jornada.** Al revisar la salida, «Así queda en Buk» muestra toda la jornada en orden (marcó la entrada, fin del turno, entregó el carro en el relevo o el bus llegó del último viaje, marcó la salida en el biométrico) con una barra: en verde lo que se paga (de la entrada a la salida que queda en Buk), en gris rayado lo que no (de esa salida a cuando de verdad marcó) y en naranja el rato que se pagaría sin tener el carro si se aprueba como marcó. Cambia sola al mover la hora.
+  - Dice cuánto se paga y cuánto no: «Se paga: 8 h 23 min, de 15:07 a 23:30» · «No se paga: 45 min, de 23:30 a 00:15 (cuando marcó la salida). Ya había entregado el carro.»
+  - Si entregó el carro después del fin del turno, lo dice en verde claro: «Incluye 30 min después del fin del turno (23:00): hasta las 23:30 seguía con el carro (GPS).»
+  - Solo es la pantalla: las reglas (`pisoSalida`, `topeSalida`, y en la base de datos `afiliados_aprobar_jornada`) no cambian.
+- Actualización normal (sin SQL).
+
 ## [2.16.3] - 2026-12-11
 
 ### Cambiado

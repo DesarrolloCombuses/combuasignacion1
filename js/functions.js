@@ -15177,6 +15177,80 @@ function bindWindowEvents(){
     hcPintar(r);
     return r;
   }
+  // LA LÍNEA DE LA JORNADA (v2.17.0): al revisar la salida se ve toda la jornada en orden
+  // (entrada, fin del turno, entrega del carro, marcó la salida) y qué se paga y qué no.
+  //   - se paga: de la entrada a la salida que queda en Buk (verde);
+  //   - no se paga: de esa salida a cuando de verdad marcó (gris rayado);
+  //   - ojo: si la salida en Buk queda bastante después de entregar el carro, ese rato se pagaría sin tener el carro (naranja).
+  function hcLineaHtml(r, x, ref){
+    const m = x.salida;
+    const ent = r.entTs, sal = r.salTs;
+    const marco = topeSalida(m) || sal;
+    const p = pisoSalida(x);
+    const fin = m.programada && m.programada.hora ? marcaTs(m.programada.fecha || m.fecha, m.programada.hora) : null;
+    const H = (ts) => esc(cuandoTs(ts, ref));
+    const e = x.entrada;
+    const eReal = e ? marcaTs(e.fecha_marcada || e.fecha, e.hora_marcada || e.hora) : null;
+    // rato pagado sin el carro: solo si pasa la misma tolerancia del aviso naranja
+    let ojo = null;
+    if (p && !p.fijo && p.tipo !== "turno" && sal > p.real) {
+      const tol = p.tipo === "relevo" ? 30 : CARRO_SALIDA_CUADRA;
+      if (sal === marco ? p.aviso : minutosEntre(p.real, sal) > tol) ojo = [p.real, sal];
+    } else if (p && !p.fijo && p.tipo === "turno" && sal > p.real && minutosEntre(p.real, sal) > CARRO_SALIDA_CUADRA) {
+      ojo = [p.real, sal];
+    }
+    // los hechos del día, en orden de hora
+    const hechos = [];
+    hechos.push({ ts: ent, o: 0, txt: r.e && r.e.cambia && eReal ? `Entrada corregida (marcó a las ${cuandoTs(eReal, ref)})` : "Marcó la entrada" });
+    if (fin && fin > ent) hechos.push({ ts: fin, o: 1, txt: "Fin del turno" });
+    if (p && p.tipo === "relevo") hechos.push({ ts: p.real, o: 2, txt: "Entregó el carro en el relevo (GPS)" });
+    else if (p && p.tipo === "fin") hechos.push({ ts: p.real, o: 2, txt: "El bus llegó del último viaje (GPS)" });
+    if (!hechos.some((h) => h.ts === sal) && sal !== marco) hechos.push({ ts: sal, o: 3, txt: "Salida corregida" });
+    hechos.push({ ts: marco, o: 4, txt: "Marcó la salida en el biométrico" });
+    hechos.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.o - b.o));
+    const ini = ent;
+    const fim = hechos.reduce((mx, h) => (h.ts > mx ? h.ts : mx), sal);
+    const total = Math.max(1, minutosEntre(ini, fim));
+    const pct = (ts) => Math.max(0, Math.min(100, (minutosEntre(ini, ts) / total) * 100)).toFixed(2);
+    const seg = (cls, a, b) => (b > a ? `<span class="nb-hc-seg ${cls}" style="left:${pct(a)}%;width:${(pct(b) - pct(a)).toFixed(2)}%"></span>` : "");
+    // rato después del fin del turno en que seguía con el carro (GPS): se paga, en verde claro
+    const extraFin = fin && p && p.tipo !== "turno" && p.real > fin && sal > fin ? (sal < p.real ? sal : p.real) : null;
+    let barra = seg("paga", ent, sal);
+    if (extraFin) barra += seg("extra", fin > ent ? fin : ent, extraFin);
+    if (ojo) barra += seg("ojo", ojo[0], ojo[1]);
+    if (marco > sal) barra += seg("nopaga", sal, marco);
+    if (fin && fin > ini && fin < fim) barra += `<span class="nb-hc-tick fin" style="left:${pct(fin)}%"></span>`;
+    if (p && p.tipo !== "turno" && p.real > ini && p.real < fim) barra += `<span class="nb-hc-tick carro" style="left:${pct(p.real)}%"></span>`;
+    const lista = hechos.map((h) => {
+      const cls = h.ts <= sal ? (ojo && h.ts > ojo[0] ? "ojo" : extraFin && fin && h.ts > fin && h.ts <= extraFin ? "extra" : "paga") : "nopaga";
+      const enBuk = h.ts === sal ? ` <span class="nb-hc-enbuk">salida en Buk</span>` : "";
+      return `<li class="${cls}"><b>${H(h.ts)}</b><span>${esc(h.txt)}${enBuk}</span></li>`;
+    }).join("");
+    const sinCarro = p && p.tipo === "relevo" ? "ya había entregado el carro"
+      : p && p.tipo === "fin" ? "el bus ya había llegado del último viaje" : "";
+    const notas = [`<p class="paga"><b>Se paga: ${esc(minutosTxt(minutosEntre(ent, sal)))}</b>, de ${H(ent)} a ${H(sal)}.</p>`];
+    if (marco > sal) {
+      const porque = p && p.tipo !== "turno" && sal <= p.real && sinCarro ? ` ${sinCarro.charAt(0).toUpperCase()}${sinCarro.slice(1)}.` : "";
+      notas.push(`<p class="nopaga"><b>No se paga: ${esc(minutosTxt(minutosEntre(sal, marco)))}</b>, de ${H(sal)} a ${H(marco)} (cuando marcó la salida).${esc(porque)}</p>`);
+    }
+    if (ojo) {
+      const de = p.tipo === "relevo" ? "después de entregar el carro" : p.tipo === "fin" ? "después de que el bus llegó del último viaje" : "después del fin del turno";
+      const en = (carroDe(x.clave) || {}).entrega || {};
+      const boton = p.tipo === "relevo" ? "«Entregó el carro»" : p.tipo === "fin" ? (en.tipo === "fin" ? "«Llegó del último viaje»" : "") : "«Fin del turno»";
+      notas.push(`<p class="ojo"><b>Ojo: así también se paga el rato ${esc(de)}: ${esc(minutosTxt(minutosEntre(ojo[0], ojo[1])))}</b>, de ${H(ojo[0])} a ${H(ojo[1])}. `
+        + `Si se demoró en marcar, bájela hasta las ${H(p.ts)}${boton ? ` con el botón ${esc(boton)}` : ""}.</p>`);
+    }
+    if (extraFin) {
+      const extra = minutosEntre(fin, extraFin);
+      if (extra > 0) notas.push(`<p class="extra">Incluye <b>${esc(minutosTxt(extra))} después del fin del turno</b> (${H(fin)}): hasta las ${H(p.real)} seguía con el carro (GPS).</p>`);
+    }
+    return `<div class="nb-hc-linea">`
+      + `<div class="nb-hc-barra" aria-hidden="true">${barra}</div>`
+      + `<div class="nb-hc-ext" aria-hidden="true"><span>${H(ini)}</span><span>${H(fim)}</span></div>`
+      + `<ul class="nb-hc-hechos">${lista}</ul>`
+      + `<div class="nb-hc-notas">${notas.join("")}</div>`
+      + `</div>`;
+  }
   function hcPintar(r){
     const x = st.horasItem;
     [["E", r.e], ["S", r.s]].forEach(([pre, o]) => {
@@ -15218,6 +15292,7 @@ function bindWindowEvents(){
     if (!eMal && !sMal && r.entTs && r.salTs && r.salTs > r.entTs) {
       const dur = minutosEntre(r.entTs, r.salTs);
       html += `<span class="nb-hc-res-par${dur > 16 * 60 ? " err" : ""}">Jornada <b>${esc(minutosTxt(dur))}</b></span>`;
+      if (r.s && x.salida) html += hcLineaHtml(r, x, ref);
     }
     el("nbHorasResumen").innerHTML = html;
     const pide = el("nbHorasNotaPide");
